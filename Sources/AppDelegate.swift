@@ -21,7 +21,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     var sessionStart: Date?
     private let pollInterval: TimeInterval = 5
     private var lastPoll = Date()
-    private var lastAwakePoll = clock_gettime(CLOCK_UPTIME_RAW)
+    private var lastAwakePoll = systemAwakeSeconds()
     private var availability = SessionAvailability()
     private var suspendedAt: Date?
     private var earliestSessionStart: Date?
@@ -190,7 +190,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         guard let saved = stats.ongoingSessionStart else { return }
         let start = Date(timeIntervalSince1970: saved)
         guard SessionTiming.canRestore(stats, now: now.timeIntervalSince1970, bootID: bootID,
-                                       bootTime: bootTime, awakeTime: clock_gettime(CLOCK_UPTIME_RAW),
+                                       bootTime: bootTime, awakeTime: systemAwakeSeconds(),
                                        idle: systemIdleSeconds(), breakSeconds: idleBreakSeconds) else {
             let end = Date(timeIntervalSince1970: stats.lastActiveAt ?? saved)
             earliestSessionStart = now
@@ -243,7 +243,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             stats.sessionSuspendedAt = nil
             earliestSessionStart = now
             lastPoll = now
-            lastAwakePoll = clock_gettime(CLOCK_UPTIME_RAW)
+            lastAwakePoll = systemAwakeSeconds()
             island.start(enabled: config.islandEnabled)
             saveStats()
         }
@@ -255,7 +255,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             stats.sessionExcludedSeconds = (stats.sessionExcludedSeconds ?? 0) + gap
             lastWaterAlert = lastWaterAlert?.addingTimeInterval(gap)
             lastStandAlert = lastStandAlert?.addingTimeInterval(gap)
-            checkpoint(at: now, awake: clock_gettime(CLOCK_UPTIME_RAW))
+            checkpoint(at: now, awake: systemAwakeSeconds())
         }
     }
 
@@ -274,7 +274,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         reloadConfigIfChanged()
         guard availability.isAvailable else { return }
 
-        let awake = clock_gettime(CLOCK_UPTIME_RAW)
+        let awake = systemAwakeSeconds()
         let elapsed = now.timeIntervalSince(lastPoll)
         let awakeElapsed = awake - lastAwakePoll
         let interrupted = abs(elapsed - awakeElapsed) >= 2 || elapsed < 0

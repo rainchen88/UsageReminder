@@ -33,3 +33,7 @@ func systemBootID(bootTime: TimeInterval?) -> String? {
     if result == 0 { return String(cString: buffer) }
     return bootTime.map { String($0) }
 }
+
+func systemAwakeSeconds() -> TimeInterval {
+    Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1_000_000_000
+}
