@@ -3,7 +3,7 @@
 ![Platform](https://img.shields.io/badge/platform-macOS%2014%2B-blue)
 ![Swift](https://img.shields.io/badge/swift-6-orange)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Release](https://img.shields.io/badge/release-v0.6.3-brightgreen)
+![Release](https://img.shields.io/badge/release-v0.7.0-brightgreen)
 
 **[中文文档](README.zh-CN.md)**
 
