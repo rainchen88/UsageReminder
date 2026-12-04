@@ -39,15 +39,19 @@ class ControlCenterModel: ObservableObject {
     @Published var standMinutes = 60 { didSet { changed() } }
     @Published var repeatMinutes = 15 { didSet { changed() } }
     @Published var breakMinutes = 5 { didSet { changed() } }
+    @Published var lockMinutes = 3 { didSet { changed() } }
+    @Published var reminderDisplay: ReminderDisplay = .notch { didSet { changed() } }
     @Published var quietPeriods: [[Int]] = [] { didSet { changed() } }
     @Published var escalateReminders = true { didSet { changed() } }
     @Published var breakPraiseEnabled = true { didSet { changed() } }
     @Published var fullscreenPause = true { didSet { changed() } }
+    @Published var eyeReminderEnabled = false { didSet { changed() } }
     @Published var weeklyReportEnabled = true { didSet { changed() } }
 
     // 外观（滑条实时预览）
     @Published var islandWidth: Double = 320 { didSet { changed() } }
     @Published var expandedHeight: Double = 122 { didSet { changed() } }
+    @Published var pillHeightTrim = Config.defaultPillHeightTrim { didSet { changed() } }
     @Published var pillPadding: Double = 20 { didSet { changed() } }
 
     // 提醒
@@ -102,6 +106,39 @@ struct OptionPills: View {
             }
         }
     }
+}
+
+private struct CustomMinutes: View {
+    @Binding var value: Int
+    @State private var text = ""
+
+    private var validMinutes: Int? {
+        guard let minutes = Int(text.trimmingCharacters(in: .whitespaces)), minutes > 0 else { return nil }
+        return minutes
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            TextField(L.t("自定义分钟", "Custom minutes"), text: $text)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 125)
+                .onSubmit(apply)
+            Button(L.t("应用", "Apply"), action: apply)
+                .disabled(validMinutes == nil)
+        }
+        .font(.system(size: 12))
+        .onAppear { sync() }
+        .onChange(of: value) { _, _ in sync() }
+    }
+
+    private func apply() {
+        if let minutes = validMinutes {
+            value = minutes
+            sync()
+        }
+    }
+
+    private func sync() { text = value > 0 ? String(value) : "" }
 }
 
 // 分区标题
@@ -209,22 +246,42 @@ struct ControlCenterView: View {
             Toggle(L.t("休息打卡鼓励", "Break celebration"), isOn: $model.breakPraiseEnabled)
             Toggle(L.t("全屏时自动免打扰（会议/视频）", "Auto quiet when fullscreen"), isOn: $model.fullscreenPause)
             Toggle(L.t("每周一健康报告", "Weekly report on Mondays"), isOn: $model.weeklyReportEnabled)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Toggle(L.t("20-20-20 护眼提醒", "20-20-20 eye break"), isOn: $model.eyeReminderEnabled)
+                    Spacer()
+                    Button(L.t("预览", "Preview")) { model.onPreview("eye") }
+                }
+                Text(L.t("每用屏 20 分钟，提醒你看向约 6 米外 20 秒。",
+                         "Every 20 minutes of screen time, look about 20 feet away for 20 seconds."))
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.55))
+            }
 
             Divider().background(.white.opacity(0.15))
 
             SectionTitle(text: L.t("提醒阈值", "Thresholds"))
-            OptionPills(title: L.t("喝水提醒（分钟）", "Water reminder (min)"),
-                        options: [(L.t("关", "Off"), 0), ("30", 30), ("45", 45), ("60", 60), ("90", 90)],
-                        value: $model.waterMinutes)
-            OptionPills(title: L.t("站立提醒（分钟）", "Stand reminder (min)"),
-                        options: [(L.t("关", "Off"), 0), ("45", 45), ("60", 60), ("75", 75), ("90", 90)],
-                        value: $model.standMinutes)
-            OptionPills(title: L.t("重复提醒间隔（分钟）", "Repeat every (min)"),
-                        options: [("10", 10), ("15", 15), ("20", 20), ("30", 30)],
-                        value: $model.repeatMinutes)
-            OptionPills(title: L.t("休息判定：无操作多久算休息（分钟）", "Break threshold (idle min)"),
-                        options: [("3", 3), ("5", 5), ("8", 8), ("10", 10)],
-                        value: $model.breakMinutes)
+            Group {
+                OptionPills(title: L.t("喝水提醒（分钟）", "Water reminder (min)"),
+                            options: [(L.t("关", "Off"), 0), ("30", 30), ("45", 45), ("60", 60), ("90", 90)],
+                            value: $model.waterMinutes)
+                CustomMinutes(value: $model.waterMinutes)
+                OptionPills(title: L.t("站立提醒（分钟）", "Stand reminder (min)"),
+                            options: [(L.t("关", "Off"), 0), ("20", 20), ("30", 30), ("45", 45), ("60", 60), ("75", 75), ("90", 90)],
+                            value: $model.standMinutes)
+                CustomMinutes(value: $model.standMinutes)
+                OptionPills(title: L.t("重复提醒间隔（分钟）", "Repeat every (min)"),
+                            options: [("10", 10), ("15", 15), ("20", 20), ("30", 30)],
+                            value: $model.repeatMinutes)
+                CustomMinutes(value: $model.repeatMinutes)
+                OptionPills(title: L.t("休息判定：无操作多久算休息（分钟）", "Break threshold (idle min)"),
+                            options: [("3", 3), ("5", 5), ("8", 8), ("10", 10)],
+                            value: $model.breakMinutes)
+                OptionPills(title: L.t("锁屏或睡眠多久算休息（分钟）", "Lock or sleep break threshold (min)"),
+                            options: [("1", 1), ("3", 3), ("5", 5), ("10", 10)],
+                            value: $model.lockMinutes)
+                CustomMinutes(value: $model.lockMinutes)
+            }
 
             Divider().background(.white.opacity(0.15))
 
@@ -312,11 +369,26 @@ struct ControlCenterView: View {
                 Slider(value: $model.pillPadding, in: 8...100, step: 2)
             }
 
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(L.t("刘海胶囊高度微调", "Notch capsule height adjustment"))
+                        .foregroundStyle(.white.opacity(0.55))
+                    Spacer()
+                    Text(model.pillHeightTrim == 0
+                         ? L.t("齐平", "Flush") : "−\(Int(model.pillHeightTrim)) pt")
+                        .monospacedDigit()
+                }
+                .font(.system(size: 12))
+                Slider(value: $model.pillHeightTrim, in: Config.pillHeightTrimRange, step: 1)
+                    .accessibilityLabel(L.t("缩短刘海胶囊的点数", "Notch capsule height reduction in points"))
+            }
+
             HStack {
                 Button(L.t("恢复默认尺寸", "Reset size")) {
                     model.islandWidth = 320
                     model.expandedHeight = 122
                     model.pillPadding = 20
+                    model.pillHeightTrim = Config.defaultPillHeightTrim
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 12))
@@ -324,8 +396,8 @@ struct ControlCenterView: View {
                 Spacer()
             }
 
-            Text(L.t("胶囊高度始终与刘海齐平；宽度越宽，刘海两侧的「耳朵」内容越宽松。",
-                     "Capsule height always matches the notch; a wider capsule gives the side ears more room."))
+            Text(L.t("缩短高度可让刘海两侧的胶囊更薄。宽度越宽，两侧内容越宽松。",
+                     "Reduce the height for a slimmer capsule beside the notch. A wider capsule gives the side content more room."))
                 .font(.system(size: 11))
                 .foregroundStyle(.white.opacity(0.4))
                 .fixedSize(horizontal: false, vertical: true)
@@ -343,6 +415,16 @@ struct ControlCenterView: View {
                             get: { model.reminderStyle == .notch ? 0 : (model.reminderStyle == .strong ? 1 : 2) },
                             set: { model.reminderStyle = $0 == 0 ? .notch : ($0 == 1 ? .strong : .gentle)
                                    model.onStylePreview() }))
+
+            Picker(L.t("提醒显示器", "Reminder display"), selection: $model.reminderDisplay) {
+                Text(L.t("刘海屏优先", "Prefer notch display")).tag(ReminderDisplay.notch)
+                Text(L.t("系统主显示器", "Primary display")).tag(ReminderDisplay.primary)
+                Text(L.t("鼠标所在显示器", "Display under pointer")).tag(ReminderDisplay.pointer)
+            }
+            Text(L.t("适用于灵动岛和强提醒。通知由 macOS 放置。",
+                     "Applies to Island and Alert. macOS places notification banners."))
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.55))
 
             Divider().background(.white.opacity(0.15))
 

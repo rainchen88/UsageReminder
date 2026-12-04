@@ -1,4 +1,5 @@
 import Cocoa
+import Darwin
 import SwiftUI
 import ServiceManagement
 
@@ -18,10 +19,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     let controlCenter = ControlCenterController()
 
     var sessionStart: Date?
-    var lastPoll = Date()
+    private let pollInterval: TimeInterval = 5
+    private var lastPoll = Date()
+    private var lastAwakePoll = systemAwakeSeconds()
+    private var availability = SessionAvailability()
+    private var suspendedAt: Date?
+    private var earliestSessionStart: Date?
+    private var observers: [NSObjectProtocol] = []
+    private lazy var bootTime = systemBootTime()
+    private lazy var bootID = systemBootID(bootTime: bootTime)
     var lastWaterAlert: Date?
     var lastStandAlert: Date?
-    var alertShowing = false
+    let strongAlert = StrongReminderController()
     var lastFlush = Date()
     var fullscreenNow = false          // 前台 App 是否全屏（会议/视频自动免打扰）
     var waterEscalation = 0            // 喝水提醒连续被忽略次数
@@ -88,13 +97,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         try? FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
         loadConfig()
         loadStats()
+        observeSessionAvailability()
+        restoreSession(now: Date())
 
         // 灵动岛：左键看板，右键控制台
         island.onRightClick = { [weak self] in self?.toggleSettings() }
-        island.applyAppearance(width: CGFloat(config.islandWidth), expandedHeight: CGFloat(config.expandedHeight), earPadding: CGFloat(config.pillPadding))
+        island.applyAppearance(width: CGFloat(config.islandWidth), expandedHeight: CGFloat(config.expandedHeight), earPadding: CGFloat(config.pillPadding),
+                               pillHeightTrim: CGFloat(config.pillHeightTrim))
         updateIsland(Date())
-        island.start(enabled: config.islandEnabled)
-        Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.poll() }
+        if availability.isAvailable { island.start(enabled: config.islandEnabled) }
+        Timer.scheduledTimer(withTimeInterval: pollInterval, repeats: true) { [weak self] _ in self?.poll() }
 
         // 优雅处理 SIGTERM（更新/覆盖安装前的 pkill）：先落盘再退出，最多不丢一秒
         signal(SIGTERM, SIG_IGN)
@@ -141,77 +153,202 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         saveStats()
     }
 
+    private func observeSessionAvailability() {
+        let workspace = NSWorkspace.shared.notificationCenter
+        let distributed = DistributedNotificationCenter.default()
+        func observe(_ center: NotificationCenter, _ name: Notification.Name,
+                     _ cause: SessionAvailability.Cause, _ active: Bool) {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.setUnavailable(cause, active: active)
+            })
+        }
+        // The workspace session notifications also cover fast user switching.
+        observe(workspace, NSWorkspace.sessionDidResignActiveNotification, .inactiveUser, true)
+        observe(workspace, NSWorkspace.sessionDidBecomeActiveNotification, .inactiveUser, false)
+        observe(workspace, NSWorkspace.willSleepNotification, .sleep, true)
+        observe(workspace, NSWorkspace.didWakeNotification, .sleep, false)
+        observe(workspace, NSWorkspace.willPowerOffNotification, .shutdown, true)
+        distributed.addObserver(self, selector: #selector(screenLocked(_:)),
+                                name: Notification.Name("com.apple.screenIsLocked"), object: nil,
+                                suspensionBehavior: .deliverImmediately)
+        distributed.addObserver(self, selector: #selector(screenUnlocked(_:)),
+                                name: Notification.Name("com.apple.screenIsUnlocked"), object: nil,
+                                suspensionBehavior: .deliverImmediately)
+
+        let console = CGSessionCopyCurrentDictionary() as? [String: Any]
+        availability.set(.lock, active: console?["CGSSessionScreenIsLocked"] as? Bool == true)
+        availability.set(.inactiveUser, active: console?[kCGSessionOnConsoleKey as String] as? Bool == false)
+    }
+
+    @objc private func screenLocked(_ notification: Notification) { setUnavailable(.lock, active: true) }
+    @objc private func screenUnlocked(_ notification: Notification) { setUnavailable(.lock, active: false) }
+
+    private func restoreSession(now: Date) {
+        defer {
+            if !availability.isAvailable, suspendedAt == nil { beginSuspension(at: now) }
+            if availability.isAvailable, suspendedAt != nil { resumeSession(at: now) }
+        }
+        guard let saved = stats.ongoingSessionStart else { return }
+        let start = Date(timeIntervalSince1970: saved)
+        guard SessionTiming.canRestore(stats, now: now.timeIntervalSince1970, bootID: bootID,
+                                       bootTime: bootTime, awakeTime: systemAwakeSeconds(),
+                                       idle: systemIdleSeconds(), breakSeconds: idleBreakSeconds) else {
+            let end = Date(timeIntervalSince1970: stats.lastActiveAt ?? saved)
+            earliestSessionStart = now
+            endSession(start: start, end: min(end, now), celebrate: false)
+            return
+        }
+        sessionStart = start
+        suspendedAt = stats.sessionSuspendedAt.map { Date(timeIntervalSince1970: $0) }
+        if suspendedAt != nil, !availability.isAvailable { island.suspend() }
+        lastWaterAlert = stats.sessionWaterAlert
+        lastStandAlert = stats.sessionStandAlert
+    }
+
+    private var idleBreakSeconds: TimeInterval { Double(max(1, config.breakResetMinutes)) * 60 }
+
+    private func continuous(at now: Date) -> TimeInterval {
+        guard let start = sessionStart else { return 0 }
+        return SessionTiming.continuous(start: start, until: suspendedAt ?? now,
+                                        excluded: stats.sessionExcludedSeconds ?? 0)
+    }
+
+    private func setUnavailable(_ cause: SessionAvailability.Cause, active: Bool) {
+        let wasAvailable = availability.isAvailable
+        availability.set(cause, active: active)
+        let now = Date()
+        if active, cause == .shutdown {
+            if let start = sessionStart {
+                endSession(start: start, end: suspendedAt ?? now, celebrate: false)
+            }
+        }
+        if wasAvailable, !availability.isAvailable {
+            beginSuspension(at: now)
+        } else if !wasAvailable, availability.isAvailable {
+            resumeSession(at: now)
+        }
+        updateIsland(now)
+    }
+
+    private func beginSuspension(at now: Date) {
+        suspendedAt = now
+        if sessionStart != nil { stats.sessionSuspendedAt = now.timeIntervalSince1970 }
+        island.suspend()
+        strongAlert.close()
+        saveStats()
+    }
+
+    private func resumeSession(at now: Date) {
+        defer {
+            suspendedAt = nil
+            stats.sessionSuspendedAt = nil
+            earliestSessionStart = now
+            lastPoll = now
+            lastAwakePoll = systemAwakeSeconds()
+            island.start(enabled: config.islandEnabled)
+            saveStats()
+        }
+        guard let pausedAt = suspendedAt, let start = sessionStart else { return }
+        let gap = now.timeIntervalSince(pausedAt)
+        if SessionTiming.isRest(suspension: gap, lockMinutes: config.lockResetMinutes) {
+            endSession(start: start, end: pausedAt, celebrate: false)
+        } else {
+            stats.sessionExcludedSeconds = (stats.sessionExcludedSeconds ?? 0) + gap
+            lastWaterAlert = lastWaterAlert?.addingTimeInterval(gap)
+            lastStandAlert = lastStandAlert?.addingTimeInterval(gap)
+            checkpoint(at: now, awake: systemAwakeSeconds())
+        }
+    }
+
+    private func checkpoint(at now: Date, awake: TimeInterval) {
+        stats.lastActiveAt = now.timeIntervalSince1970
+        stats.sessionBootID = bootID
+        stats.sessionAwakeTime = awake
+        stats.sessionWaterAlert = lastWaterAlert
+        stats.sessionStandAlert = lastStandAlert
+    }
+
     // MARK: 主循环（每 5 秒）
 
     func poll() {
         let now = Date()
-        let idle = systemIdleSeconds()
-        let breakSecs = TimeInterval(config.breakResetMinutes * 60)
+        reloadConfigIfChanged()
+        guard availability.isAvailable else { return }
+
+        let awake = systemAwakeSeconds()
         let elapsed = now.timeIntervalSince(lastPoll)
+        let awakeElapsed = awake - lastAwakePoll
+        let interrupted = abs(elapsed - awakeElapsed) >= 2 || elapsed < 0
+        if interrupted {
+            if let start = sessionStart { endSession(start: start, end: lastPoll, celebrate: false) }
+            earliestSessionStart = now
+        }
+        let measuredInput = now.addingTimeInterval(-max(0, systemIdleSeconds()))
+        let input = max(measuredInput, earliestSessionStart ?? measuredInput)
+        let idle = now.timeIntervalSince(input)
         lastPoll = now
+        lastAwakePoll = awake
         fullscreenNow = config.fullscreenPause && isFrontmostFullscreen()
 
-        if idle < breakSecs {
-            if sessionStart == nil {
-                // 重启/更新续接：stats 里存着上一段未结束的会话 → 接着算，不清零
-                if let saved = stats.ongoingSessionStart, saved <= now.timeIntervalSince1970 {
-                    sessionStart = Date(timeIntervalSince1970: saved)
-                    log("session restored from disk: \(Int(now.timeIntervalSince(sessionStart!)))s")
-                } else {
-                    sessionStart = now.addingTimeInterval(-idle)
-                }
-                stats.ongoingSessionStart = sessionStart!.timeIntervalSince1970
-                saveStats()
-                lastWaterAlert = nil
-                lastStandAlert = nil
+        if idle < idleBreakSeconds {
+            let starting = sessionStart == nil
+            if starting {
+                sessionStart = input
+                stats.ongoingSessionStart = input.timeIntervalSince1970
             }
-            stats.lastActiveAt = now.timeIntervalSince1970
+            checkpoint(at: now, awake: awake)
             var d = today()
-            d.totalActiveSeconds += elapsed
+            if !interrupted { d.totalActiveSeconds += min(max(0, elapsed), pollInterval) }
             stats.days[todayKey()] = d
+            if starting { saveStats() }
             checkReminders(now: now)
-        } else {
-            if let s = sessionStart {
-                endSession(start: s, end: now.addingTimeInterval(-idle))
-            } else if let saved = stats.ongoingSessionStart {
-                // 上次退出时还在用电脑，现在处于休息：按最后活跃时间把那段会话收尾
-                let end = Date(timeIntervalSince1970: stats.lastActiveAt ?? saved)
-                endSession(start: Date(timeIntervalSince1970: saved), end: max(end, Date(timeIntervalSince1970: saved)))
-            }
-            sessionStart = nil
+        } else if let start = sessionStart {
+            endSession(start: start, end: input)
         }
 
         updateIsland(now)
         checkWeeklyReport(now: now)
-        reloadConfigIfChanged()
 
         if now.timeIntervalSince(lastFlush) > 60 {
             saveStats()
             lastFlush = now
         }
         if debugMode {
-            log("idle=\(Int(idle))s continuous=\(sessionStart.map { Int(now.timeIntervalSince($0)) } ?? -1)s total=\(Int(today().totalActiveSeconds))s quiet=\(inQuietHours(now))")
+            log("idle=\(Int(idle))s continuous=\(Int(continuous(at: now)))s total=\(Int(today().totalActiveSeconds))s quiet=\(inQuietHours(now))")
         }
     }
 
-    func endSession(start: Date, end: Date) {
-        let secs = end.timeIntervalSince(start)
+    func endSession(start: Date, end: Date, celebrate: Bool = true) {
+        let secs = SessionTiming.continuous(start: start, until: end, excluded: stats.sessionExcludedSeconds ?? 0)
+        sessionStart = nil
         stats.ongoingSessionStart = nil
         stats.lastActiveAt = nil
+        stats.sessionBootID = nil
+        stats.sessionAwakeTime = nil
+        stats.sessionSuspendedAt = nil
+        stats.sessionExcludedSeconds = nil
+        stats.sessionWaterAlert = nil
+        stats.sessionStandAlert = nil
+        stats.sessionEyeReminderAt = nil
+        lastWaterAlert = nil
+        lastStandAlert = nil
+        waterEscalation = 0
+        standEscalation = 0
+        island.clearPresentation()
+        strongAlert.close()
         guard secs > 0 else { saveStats(); return }
-        var d = today()
+        let dayKey = dayFmt.string(from: end)
+        var d = stats.days[dayKey] ?? DayStats()
         d.sessions.append(Session(start: start.timeIntervalSince1970, end: end.timeIntervalSince1970, seconds: secs))
         d.longestSessionSeconds = max(d.longestSessionSeconds, secs)
         d.breaks += 1
-        stats.days[todayKey()] = d
+        stats.days[dayKey] = d
         saveStats()
         log("session ended: \(Int(secs))s")
 
         // 久坐后成功休息 → 休息打卡（灵动岛 ✅ 卡片 / 其他模式走通知）
-        waterEscalation = 0
-        standEscalation = 0   // 真休息后提醒等级归零
-        if secs >= 30 * 60, config.breakPraiseEnabled, !config.paused, !inQuietHours(Date()) {
-            let breaksToday = today().breaks
+        if celebrate, secs >= 30 * 60, config.breakPraiseEnabled, !config.paused, !inQuietHours(Date()) {
+            let breaksToday = d.breaks
             let msg = L.t("连续工作 \(fmtDuration(secs)) 后休息了一次，这是今日第 \(breaksToday) 次休息。",
                           "You took a real break after \(fmtDuration(secs)) — break #\(breaksToday) today.")
             if config.reminderStyle == .notch {
@@ -224,8 +361,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     // 全屏检测：前台 App 的窗口铺满整块屏（开会/看视频）→ 自动免打扰
     func isFrontmostFullscreen() -> Bool {
-        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-              let screen = NSScreen.main else { return false }
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return false }
+        let screens = NSScreen.screens.compactMap { $0.displayID }.map { CGDisplayBounds($0) }
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return false }
         for w in list {
             guard let owner = w[kCGWindowOwnerPID as String] as? Int32, owner == pid,
@@ -233,7 +370,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                   let bounds = w[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
             let wf = CGRect(x: bounds["X"] ?? 0, y: bounds["Y"] ?? 0,
                             width: bounds["Width"] ?? 0, height: bounds["Height"] ?? 0)
-            if wf.width >= screen.frame.width - 4 && wf.height >= screen.frame.height - 4 { return true }
+            if screens.contains(where: { screen in
+                abs(wf.minX - screen.minX) <= 4 && abs(wf.minY - screen.minY) <= 4 &&
+                abs(wf.maxX - screen.maxX) <= 4 && abs(wf.maxY - screen.maxY) <= 4
+            }) { return true }
         }
         return false
     }
@@ -252,13 +392,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func checkReminders(now: Date) {
-        guard !config.paused, !inQuietHours(now), !fullscreenNow, let s = sessionStart else { return }
-        let cont = now.timeIntervalSince(s)
-        let repeatSecs = TimeInterval(config.repeatReminderMinutes * 60)
+        guard !config.paused, !inQuietHours(now), !fullscreenNow, sessionStart != nil else {
+            island.cancelEyeReminder()
+            return
+        }
+        guard !island.isEyeCountdownRunning else { return }
+        let cont = continuous(at: now)
+        let repeatSecs = Double(config.repeatReminderMinutes) * 60
 
         func due(_ last: Date?, _ thresholdMinutes: Int) -> Bool {
             guard thresholdMinutes > 0 else { return false }
-            guard cont >= TimeInterval(thresholdMinutes * 60) else { return false }
+            guard cont >= Double(thresholdMinutes) * 60 else { return false }
             guard let last = last else { return true }
             return now.timeIntervalSince(last) >= repeatSecs
         }
@@ -266,6 +410,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if due(lastStandAlert, config.standReminderMinutes) {
             lastStandAlert = now
             lastWaterAlert = now
+            stats.sessionStandAlert = now
+            stats.sessionWaterAlert = now
             var d = today(); d.standReminders += 1; stats.days[todayKey()] = d; saveStats()
             let tip = L.isZh ? (standTipsZh.randomElement() ?? "") : (standTipsEn.randomElement() ?? "")
             let mins = Int(cont / 60)
@@ -275,6 +421,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                          snoozeKey: "stand", level: standEscalation)
         } else if due(lastWaterAlert, config.waterReminderMinutes) {
             lastWaterAlert = now
+            stats.sessionWaterAlert = now
             var d = today(); d.waterReminders += 1; stats.days[todayKey()] = d; saveStats()
             let tip = L.isZh ? (waterTipsZh.randomElement() ?? "") : (waterTipsEn.randomElement() ?? "")
             let mins = Int(cont / 60)
@@ -282,6 +429,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             showReminder(icon: "drop.fill",
                          title: c.title, message: c.message,
                          snoozeKey: "water", level: waterEscalation)
+        } else if config.eyeReminderEnabled, !island.isPresentingReminder, !strongAlert.isShowing,
+                  SessionTiming.eyeReminderDue(continuous: cont, since: stats.sessionEyeReminderAt) {
+            stats.sessionEyeReminderAt = cont
+            saveStats()
+            NSSound.beep()
+            island.showEyeReminder()
         }
     }
 
@@ -299,6 +452,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     // 提醒分发：灵动岛胶囊（默认）/ 弹窗强提醒 / 普通通知
     // 升级机制：提醒被忽略 → 下次更大且必须手动点掉；再忽略 → 升级为强弹窗
     func showReminder(icon: String, title: String, message: String, snoozeKey: String?, level: Int = 0) {
+        guard availability.isAvailable else { return }
         NSSound.beep()
         let effLevel = config.escalateReminders ? level : 0
         switch config.reminderStyle {
@@ -332,32 +486,23 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     // 强提醒弹窗：「知道了」点掉；「不再提醒」直接关闭该类型提醒
     func showStrongAlert(title: String, message: String, snoozeKey: String?) {
-        guard !alertShowing else { return }
-        alertShowing = true
-        let okBtn = L.t("知道了", "Got it")
-        let offBtn = L.t("不再提醒", "Don't remind me")
-        let script = "display alert \"\(esc(title))\" message \"\(esc(message))\" buttons {\"\(okBtn)\", \"\(offBtn)\"} default button 1"
-        DispatchQueue.global().async {
-            let p = Process()
-            let pipe = Pipe()
-            p.launchPath = "/usr/bin/osascript"
-            p.arguments = ["-e", script]
-            p.standardOutput = pipe
-            p.standardError = FileHandle.nullDevice
-            p.launch()
-            let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-            p.waitUntilExit()
-            self.alertShowing = false
-            if out.contains(offBtn), let key = snoozeKey {
-                DispatchQueue.main.async { self.snoozeReminder(key) }
-            }
+        guard availability.isAvailable else { return }
+        let onDisable: (() -> Void)? = snoozeKey.map { key in
+            { [weak self] in self?.snoozeReminder(key) }
         }
+        strongAlert.show(title: title, message: message, display: config.reminderDisplay, onDisable: onDisable)
     }
 
     func snoozeReminder(_ key: String) {
         if key == "water" { config.waterReminderMinutes = 0 }
         if key == "stand" { config.standReminderMinutes = 0 }
         saveConfig()
+        let model = controlCenter.model
+        model.isRefreshing = true
+        model.waterMinutes = config.waterReminderMinutes
+        model.standMinutes = config.standReminderMinutes
+        model.isRefreshing = false
+        updateIsland(Date())
     }
 
     // MARK: 灵动岛状态刷新
@@ -371,12 +516,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         var tint = Color.white
         var line1 = L.t("当前休息中 ☕️", "Resting ☕️")
 
-        if let s = sessionStart {
-            let cont = now.timeIntervalSince(s)
+        let cont = continuous(at: now)
+        let overdue = availability.isAvailable && !config.paused && !inQuietHours(now) && !fullscreenNow
+            ? SessionTiming.overdue(cont, standMinutes: config.standReminderMinutes) : nil
+        if sessionStart != nil {
             let mins = Int(cont / 60)
             icon = "figure.seated.side"
             text = " \(mins)\(unit)"
             line1 = L.t("已连续使用 \(fmtDuration(cont))", "Active for \(fmtDuration(cont))")
+            if let overdue = overdue {
+                icon = "exclamationmark.triangle.fill"
+                tint = .red
+                text = " +\(Int(overdue / 60))\(unit)"
+            }
             if config.paused {
                 icon = "pause.circle"
                 tint = Color(white: 0.55)
@@ -393,13 +545,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             line3 = L.t("全屏免打扰中 🎬", "Fullscreen — auto quiet 🎬")
         } else if config.paused {
             line3 = L.t("提醒已暂停", "Reminders paused")
-        } else if let s = sessionStart, let next = nextReminder(now: now, cont: now.timeIntervalSince(s)) {
+        } else if let overdue = overdue {
+            let duration = fmtDuration(overdue)
+            line3 = L.t("站立提醒已超时 \(duration)", "Stand break overdue by \(duration)")
+        } else if sessionStart != nil, let next = nextReminder(cont: cont) {
             line3 = next
         } else {
             line3 = L.t("暂无待提醒事项", "No pending reminders")
         }
         if sessionStart == nil { icon = "cup.and.saucer"; tint = Color(white: 0.9); text = "" }
 
+        island.setOverdue(overdue != nil)
         island.update(icon: icon, text: text, tint: tint,
                       line1: line1, line2: line2, line3: line3)
     }
@@ -418,15 +574,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         m.standMinutes = config.standReminderMinutes
         m.repeatMinutes = config.repeatReminderMinutes
         m.breakMinutes = config.breakResetMinutes
+        m.lockMinutes = config.lockResetMinutes
+        m.reminderDisplay = config.reminderDisplay
         m.quietPeriods = config.quietPeriods
         m.reminderStyle = config.reminderStyle
         m.escalateReminders = config.escalateReminders
         m.breakPraiseEnabled = config.breakPraiseEnabled
         m.fullscreenPause = config.fullscreenPause
+        m.eyeReminderEnabled = config.eyeReminderEnabled
         m.weeklyReportEnabled = config.weeklyReportEnabled
         m.islandWidth = config.islandWidth
         m.expandedHeight = config.expandedHeight
         m.pillPadding = config.pillPadding
+        m.pillHeightTrim = config.pillHeightTrim
         m.waterTitle = config.waterTitle
         m.waterMessage = config.waterMessage
         m.standTitle = config.standTitle
@@ -448,23 +608,35 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         config.standReminderMinutes = m.standMinutes
         config.repeatReminderMinutes = m.repeatMinutes
         config.breakResetMinutes = m.breakMinutes
+        config.lockResetMinutes = m.lockMinutes
+        config.reminderDisplay = m.reminderDisplay
         config.quietPeriods = m.quietPeriods
         config.reminderStyle = m.reminderStyle
         config.escalateReminders = m.escalateReminders
         config.breakPraiseEnabled = m.breakPraiseEnabled
         config.fullscreenPause = m.fullscreenPause
+        if config.eyeReminderEnabled != m.eyeReminderEnabled {
+            config.eyeReminderEnabled = m.eyeReminderEnabled
+            stats.sessionEyeReminderAt = m.eyeReminderEnabled && sessionStart != nil ? continuous(at: Date()) : nil
+            if !m.eyeReminderEnabled { island.cancelEyeReminder() }
+            saveStats()
+        }
+        if m.paused { island.cancelEyeReminder() }
         config.weeklyReportEnabled = m.weeklyReportEnabled
         config.islandWidth = m.islandWidth
         config.expandedHeight = m.expandedHeight
         config.pillPadding = m.pillPadding
+        config.pillHeightTrim = m.pillHeightTrim
         config.waterTitle = m.waterTitle
         config.waterMessage = m.waterMessage
         config.standTitle = m.standTitle
         config.standMessage = m.standMessage
         saveConfig()
 
-        island.applyAppearance(width: CGFloat(m.islandWidth), expandedHeight: CGFloat(m.expandedHeight), earPadding: CGFloat(m.pillPadding))
-        island.start(enabled: config.islandEnabled)
+        island.applyAppearance(width: CGFloat(m.islandWidth), expandedHeight: CGFloat(m.expandedHeight), earPadding: CGFloat(m.pillPadding),
+                               pillHeightTrim: CGFloat(m.pillHeightTrim))
+        island.display = config.reminderDisplay
+        if availability.isAvailable { island.start(enabled: config.islandEnabled) }
         applyLaunchAtLogin(m.launchAtLogin)
         updateIsland(Date())
     }
@@ -487,7 +659,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         m.bars = bars
         m.weekTotal = weekTotal
         m.todayStats = today()
-        m.currentContinuous = sessionStart.map { now.timeIntervalSince($0) } ?? 0
+        m.currentContinuous = continuous(at: now)
     }
 
     // 提醒文案：用户自定义优先（支持 {分钟} 占位符），否则默认文案 + 随机小贴士
@@ -519,6 +691,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         case "stand":
             let c = reminderCopy(kind: "stand", mins: 63, tip: tip)
             showReminder(icon: "figure.stand", title: c.title, message: c.message, snoozeKey: nil)
+        case "eye":
+            island.showEyeReminder()
         case "escalated":
             // 直接演示升级形态（更大、必须手动关闭），不受升级开关影响
             island.showReminder(icon: "exclamationmark.triangle.fill",
@@ -562,7 +736,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // 下一个提醒的倒计时文案
-    func nextReminder(now: Date, cont: TimeInterval) -> String? {
+    func nextReminder(cont: TimeInterval) -> String? {
         let contMin = cont / 60
         var candidates: [(String, Double)] = []
         if config.waterReminderMinutes > 0 { candidates.append((L.t("喝水", "water"), Double(config.waterReminderMinutes))) }
@@ -578,7 +752,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: 每周健康报告（每周一 9 点后第一次轮询弹出）
 
     func checkWeeklyReport(now: Date) {
-        guard config.weeklyReportEnabled else { return }
+        guard config.weeklyReportEnabled, !island.isEyeCountdownRunning else { return }
         let cal = Calendar.current
         let weekday = cal.component(.weekday, from: now)   // 2 = 周一
         let hour = cal.component(.hour, from: now)
@@ -666,6 +840,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         config = c
+        if !c.eyeReminderEnabled { island.cancelEyeReminder() }
+        island.display = config.reminderDisplay
         configModDate = try? configURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
     }
 

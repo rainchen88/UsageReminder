@@ -1,0 +1,13 @@
+name: macOS checks
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash Tests/run.sh
+      - run: bash build.sh

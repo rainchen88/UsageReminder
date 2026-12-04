@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.7.0 · 2026-12-04
+
+- 新增可选的 20-20-20 护眼提醒，提供 20 秒倒计时和即时预览 / Optional 20-20-20 eye breaks with a 20-second countdown and instant preview.
+- 灵动岛与强提醒可随主显示器或鼠标所在屏幕显示 / Island and Alert reminders can follow the primary display or the display under the pointer.
+- 锁屏与睡眠暂停计时。短暂离开或快速重启 App 可以续接近期会话，关机后重新开机会开启新会话 / Tracking pauses during lock and sleep. Brief interruptions and quick app restarts can resume a recent session. A reboot starts a fresh session.
+- 支持自定义喝水、站立和重复提醒间隔，常驻胶囊显示站立超时时长 / Custom water, stand, and repeat intervals, plus an ongoing stand-overdue indicator in the capsule.
+- 刘海屏的胶囊默认与菜单栏下缘齐平，外观设置可微调高度 / The collapsed capsule aligns with the menu bar by default on notched displays, with an adjustable height.
+
 ## v0.6.3 · 2026-10-17
 
 - 修复：重启 / 更新 App 后「连续使用」计时清零。进行中的会话起点现在持久化到本地，重启后无缝续算；若重启时正在休息，则按最后活跃时间正常收尾并计一次休息 / Fix: the continuous-use timer reset to zero after app restart/update. The ongoing session start is now persisted and resumed seamlessly; if you're idle at relaunch, the previous session is closed out properly and counts as a break

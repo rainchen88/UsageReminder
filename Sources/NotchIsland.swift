@@ -4,7 +4,7 @@ import SwiftUI
 // MARK: - 常驻灵动岛（刘海胶囊）
 // 与物理刘海融为一体的设计：
 //   · 顶边贴屏幕顶，顶部两侧是向外展开的弧形「肩膀」，与刘海肩部曲线一致
-//   · 胶囊与刘海同高（不往下凸、不挡界面），内容放在刘海两侧的耳朵上
+//   · 胶囊高度可随刘海深度微调，内容放在刘海两侧的耳朵上
 //   · 纯黑背景，仅底部圆角，带柔和投影
 // 三种形态：
 //   pill      常驻胶囊：左耳图标 + 右耳分钟数
@@ -22,12 +22,15 @@ class IslandModel: ObservableObject {
     @Published var pillIcon = "cup.and.saucer"
     @Published var pillText = ""
     @Published var pillTint = Color.white
+    @Published var overdue = false
     // 展开态（看板 / 提醒共用）
     @Published var bigIcon = "cup.and.saucer"
     @Published var line1 = ""
     @Published var line2 = ""
     @Published var line3 = ""
 
+    @Published var eyeAction: (() -> Void)?
+    @Published var eyeCountdownEnd: Date?
     var onAcknowledge: (() -> Void)?
     var onIgnored: (() -> Void)?
     var onTapPill: () -> Void = {}
@@ -37,16 +40,25 @@ class IslandModel: ObservableObject {
     var reminderLevel = 0
 
     // 刘海下沿深度（胶囊高度与刘海齐平，不往下凸）
-    var notchDepth: CGFloat = 38
+    @Published var notchDepth: CGFloat = 38
+    @Published var hasNotch = false
+    @Published var menuBarDepth: CGFloat = 0
+    @Published var pillHeightTrim = CGFloat(Config.defaultPillHeightTrim)
 
     // 可调外观（设置里拉动条实时预览）
     @Published var pillWidth: CGFloat = 320        // 胶囊宽度
     @Published var expandedHeight: CGFloat = 122   // 展开看板内容高度
     @Published var earPadding: CGFloat = 20        // 耳朵内容离左右边缘距离
 
+    var pillHeight: CGFloat {
+        guard hasNotch else { return notchDepth }
+        let flushHeight = max(notchDepth, menuBarDepth)
+        return max(min(22, flushHeight), flushHeight - pillHeightTrim)
+    }
+
     var size: NSSize {
         switch mode {
-        case .pill:      return NSSize(width: pillWidth, height: notchDepth)
+        case .pill:      return NSSize(width: pillWidth, height: pillHeight)
         case .dashboard: return NSSize(width: pillWidth + 60, height: notchDepth + expandedHeight)
         case .reminder:
             return reminderLevel == 0
@@ -91,12 +103,12 @@ struct IslandView: View {
             if !model.pillText.isEmpty {
                 Text(model.pillText)
                     .font(.system(size: 12, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.white)
+                    .foregroundStyle(model.overdue ? Color.red : Color.white)
             }
         }
         .padding(.horizontal, model.earPadding)
         .frame(maxWidth: .infinity)
-        .frame(height: model.notchDepth)
+        .frame(height: model.pillHeight)
         .contentShape(Rectangle())
         .onTapGesture { model.onTapPill() }
     }
@@ -146,6 +158,18 @@ struct IslandView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
+            if let action = model.eyeAction {
+                Button(L.t("开始", "Start"), action: action)
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityLabel(L.t("开始 20 秒护眼休息", "Start a 20-second eye break"))
+            }
+            if let end = model.eyeCountdownEnd {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Text("\(max(0, Int(ceil(end.timeIntervalSince(context.date))))) s")
+                        .font(.title2.monospacedDigit())
+                        .foregroundStyle(.white)
+                }
+            }
             Button(action: { model.onDismissReminder() }) {
                 Image(systemName: "xmark.circle.fill")
                     .font(.system(size: 20))
@@ -159,13 +183,52 @@ struct IslandView: View {
         .frame(height: 96)
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
-        .onTapGesture { model.onDismissReminder() }   // 点按也算确认
+        .onTapGesture {
+            if model.eyeAction == nil, model.eyeCountdownEnd == nil { model.onDismissReminder() }
+        }
     }
 }
 
 class NotchIslandController {
     let model = IslandModel()
     var onRightClick: (() -> Void)?
+    var display: ReminderDisplay = .notch {
+        didSet {
+            guard oldValue != display else { return }
+            reminderDisplayID = nil
+            reposition(animated: false)
+        }
+    }
+    private var reminderDisplayID: CGDirectDisplayID?
+    private var suspended = false
+    var isPresentingReminder: Bool { model.mode == .reminder }
+    var isEyeCountdownRunning: Bool { model.eyeCountdownEnd != nil }
+
+    func showEyeReminder() {
+        showReminder(icon: "eye", title: L.t("该让眼睛休息一下了", "Time for an eye break"),
+                     message: L.t("看向约 6 米外，保持 20 秒。", "Look about 20 feet away for 20 seconds."),
+                     eyeAction: { [weak self] in self?.startEyeCountdown() }, onAcknowledge: {})
+    }
+
+    func cancelEyeReminder() {
+        guard model.eyeAction != nil || isEyeCountdownRunning else { return }
+        collapseFromReminder(ack: false)
+    }
+
+    private func startEyeCountdown() {
+        model.eyeAction = nil
+        model.eyeCountdownEnd = Date().addingTimeInterval(20)
+        model.line1 = L.t("看向远处", "Look into the distance")
+        model.line2 = L.t("计时结束时会响一声。", "A sound will play when time is up.")
+        reminderWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, self.isEyeCountdownRunning else { return }
+            NSSound.beep()
+            self.collapseFromReminder(ack: true)
+        }
+        reminderWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: work)
+    }
     private var panel: NSPanel?
     private var hosting: IslandHostingView?
     private var collapseWork: DispatchWorkItem?    // 看板自动收起
@@ -184,6 +247,7 @@ class NotchIslandController {
     // MARK: 生命周期
 
     func start(enabled: Bool) {
+        suspended = false
         islandEnabled = enabled
         ensurePanel()
         if enabled {
@@ -195,10 +259,6 @@ class NotchIslandController {
 
     private func ensurePanel() {
         if panel != nil { return }
-        // 用目标屏幕的真实刘海深度
-        if let screen = targetScreen(), screen.safeAreaInsets.top > 0 {
-            model.notchDepth = screen.safeAreaInsets.top
-        }
         let size = model.size
         let panel = NSPanel(contentRect: NSRect(origin: .zero, size: size),
                             styleMask: [.borderless, .nonactivatingPanel],
@@ -234,26 +294,62 @@ class NotchIslandController {
     // MARK: 位置与尺寸（顶边永远贴屏幕顶部）
 
     private func targetScreen() -> NSScreen? {
-        NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.main ?? NSScreen.screens.first
+        if model.mode == .reminder || model.overdue {
+            if let id = reminderDisplayID,
+               let screen = NSScreen.screens.first(where: { $0.displayID == id }) { return screen }
+            let screen = display.screen()
+            reminderDisplayID = screen?.displayID
+            return screen
+        }
+        return (display == .primary ? ReminderDisplay.primary : .notch).screen()
     }
 
-    private func frameFor(size: NSSize) -> NSRect {
-        guard let screen = targetScreen() else { return NSRect(origin: .zero, size: size) }
-        let x = screen.frame.midX - size.width / 2
-        let y = screen.frame.maxY - size.height   // 顶边贴死屏幕顶，与刘海融为一体
-        return NSRect(x: x, y: y, width: size.width, height: size.height)
+    func setOverdue(_ overdue: Bool) {
+        guard model.overdue != overdue else { return }
+        model.overdue = overdue
+        if !overdue, model.mode != .reminder { reminderDisplayID = nil }
+        if model.mode == .pill { reposition(animated: false) }
+    }
+
+    func clearPresentation() {
+        collapseWork?.cancel()
+        reminderWork?.cancel()
+        model.eyeAction = nil
+        model.eyeCountdownEnd = nil
+        model.onAcknowledge = nil
+        model.onIgnored = nil
+        model.reminderLevel = 0
+        model.overdue = false
+        reminderDisplayID = nil
+        setMode(.pill, animated: false)
+        if !islandEnabled { panel?.orderOut(nil) }
+    }
+
+    func suspend() {
+        suspended = true
+        clearPresentation()
+        panel?.orderOut(nil)
     }
 
     // 弹簧曲线伸缩：只由窗口动画驱动，内容钉在顶部、背景铺满，三态连贯
     private func reposition(animated: Bool) {
-        guard let panel = panel, let hosting = hosting else { return }
+        guard let panel = panel, let hosting = hosting, let screen = targetScreen() else { return }
+        let hasNotch = screen.safeAreaInsets.top > 0
+        let depth = hasNotch ? screen.safeAreaInsets.top : 38
+        // The menu bar can extend below the camera housing's safe area by a few pixels.
+        let menuBarDepth = screen.frame.maxY - screen.visibleFrame.maxY
+        if model.menuBarDepth != menuBarDepth { model.menuBarDepth = menuBarDepth }
+        if model.hasNotch != hasNotch { model.hasNotch = hasNotch }
+        if model.notchDepth != depth { model.notchDepth = depth }
         let newSize = model.size
         // hosting 高度立即就位、顶边对齐容器顶边；窗口动画期间保持钉顶
         hosting.setFrameSize(NSSize(width: panel.contentView?.bounds.width ?? newSize.width,
                                     height: newSize.height))
         hosting.setFrameOrigin(NSPoint(x: 0,
                                        y: (panel.contentView?.bounds.height ?? newSize.height) - newSize.height))
-        let frame = frameFor(size: newSize)
+        let frame = NSRect(x: screen.frame.midX - newSize.width / 2,
+                           y: screen.frame.maxY - newSize.height,
+                           width: newSize.width, height: newSize.height)
         if animated {
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.5
@@ -285,8 +381,10 @@ class NotchIslandController {
     // MARK: 每 5 秒喂一次状态
 
     // 外观实时预览：滑条拖动时立即改变尺寸（弹簧动画过渡）
-    func applyAppearance(width: CGFloat, expandedHeight: CGFloat, earPadding: CGFloat) {
+    func applyAppearance(width: CGFloat, expandedHeight: CGFloat, earPadding: CGFloat, pillHeightTrim: CGFloat) {
         let sizeChanged = width != model.pillWidth || expandedHeight != model.expandedHeight
+            || pillHeightTrim != model.pillHeightTrim
+        model.pillHeightTrim = pillHeightTrim
         model.pillWidth = width
         model.expandedHeight = expandedHeight
         model.earPadding = earPadding
@@ -335,18 +433,24 @@ class NotchIslandController {
 
     // level 0 = 普通提醒（25 秒自动收起）；level ≥1 = 升级提醒（更大、必须手动点掉）
     func showReminder(icon: String, title: String, message: String, level: Int = 0,
+                      eyeAction: (() -> Void)? = nil,
                       onAcknowledge: @escaping () -> Void, onIgnored: (() -> Void)? = nil) {
+        guard !suspended else { return }
         ensurePanel()
+        reminderDisplayID = display.screen()?.displayID
         collapseWork?.cancel()
         reminderWork?.cancel()
         model.bigIcon = icon
         model.line1 = title
         model.line2 = message
         model.reminderLevel = level
+        model.eyeAction = eyeAction
+        model.eyeCountdownEnd = nil
         model.onAcknowledge = onAcknowledge
         model.onIgnored = onIgnored
+        let sameScreen = panel?.screen?.displayID == reminderDisplayID
+        setMode(.reminder, animated: sameScreen)
         panel?.orderFrontRegardless()
-        setMode(.reminder)
 
         if level == 0 {
             // 25 秒未确认自动收起（不算确认，触发升级逻辑）
@@ -358,17 +462,22 @@ class NotchIslandController {
 
     // 休息打卡 / 周报：短暂展开的卡片，默认 4 秒自动收起
     func showCelebration(title: String, message: String, duration: TimeInterval = 4) {
+        guard !suspended else { return }
         ensurePanel()
+        reminderDisplayID = display.screen()?.displayID
         collapseWork?.cancel()
         reminderWork?.cancel()
         model.bigIcon = "checkmark.circle.fill"
         model.line1 = title
         model.line2 = message
         model.reminderLevel = 0
+        model.eyeAction = nil
+        model.eyeCountdownEnd = nil
         model.onAcknowledge = nil
         model.onIgnored = nil
+        let sameScreen = panel?.screen?.displayID == reminderDisplayID
+        setMode(.reminder, animated: sameScreen)
         panel?.orderFrontRegardless()
-        setMode(.reminder)
 
         let work = DispatchWorkItem { [weak self] in self?.collapseFromReminder(ack: false) }
         reminderWork = work
@@ -381,10 +490,13 @@ class NotchIslandController {
         guard model.mode == .reminder else { return }
         reminderWork?.cancel()
         if ack { model.onAcknowledge?() } else { model.onIgnored?() }
+        model.eyeAction = nil
+        model.eyeCountdownEnd = nil
         model.onAcknowledge = nil
         model.onIgnored = nil
         model.reminderLevel = 0
-        setMode(.pill)
+        if !model.overdue { reminderDisplayID = nil }
+        setMode(.pill, animated: model.overdue || display != .pointer)
         if !islandEnabled { panel?.close() }
     }
 }
