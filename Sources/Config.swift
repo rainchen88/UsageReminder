@@ -42,7 +42,7 @@ struct Config: Codable {
     var weeklyReportEnabled: Bool = true // 每周一健康报告
     var islandWidth: Double = 320        // 灵动岛胶囊宽度（pt）
     var expandedHeight: Double = 122     // 展开看板的内容高度（pt，不含刘海区）
-    static let defaultPillHeightTrim: Double = 2
+    static let defaultPillHeightTrim: Double = 6
     static let pillHeightTrimRange: ClosedRange<Double> = 0...10
     var pillHeightTrim = Self.defaultPillHeightTrim
     var pillPadding: Double = 20         // 胶囊「耳朵」内容离左右边缘的距离（pt）
