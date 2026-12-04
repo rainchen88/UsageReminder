@@ -11,6 +11,7 @@
 
 ```bash
 ./build.sh          # 构建 久坐提醒.app
+bash Tests/run.sh  # 运行会话计时与配置兼容测试
 # 调试模式（打印状态日志）：
 ./久坐提醒.app/Contents/MacOS/UsageReminder --debug
 # 预览统计窗口：

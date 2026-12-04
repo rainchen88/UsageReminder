@@ -17,6 +17,10 @@ enum L {
 // MARK: - 配置
 
 // 提醒方式：notch（灵动岛胶囊）/ strong（弹窗强提醒）/ gentle（普通通知）
+enum ReminderDisplay: String, Codable, CaseIterable {
+    case notch, primary, pointer
+}
+
 enum ReminderStyle: String, Codable {
     case notch, strong, gentle
 }
@@ -24,6 +28,8 @@ enum ReminderStyle: String, Codable {
 struct Config: Codable {
     var waterReminderMinutes: Int = 45   // 喝水提醒阈值（0 = 关闭）
     var standReminderMinutes: Int = 60   // 站立提醒阈值（0 = 关闭）
+    var lockResetMinutes: Int = 3
+    var reminderDisplay: ReminderDisplay = .notch
     var breakResetMinutes: Int = 5       // 无操作多久算「已休息」
     var repeatReminderMinutes: Int = 15  // 未休息时每隔多久重复提醒
     var quietPeriods: [[Int]] = []       // 免打扰时段列表，如 [[12,14],[22,8]]，支持多选
@@ -48,6 +54,7 @@ struct Config: Codable {
     // 向后兼容：旧字段 gentleMode / quietHoursStart/End 自动迁移，缺失字段用默认值
     enum CodingKeys: String, CodingKey {
         case waterReminderMinutes, standReminderMinutes, breakResetMinutes
+        case lockResetMinutes, reminderDisplay
         case repeatReminderMinutes, quietPeriods, reminderStyle, islandEnabled, paused
         case escalateReminders, breakPraiseEnabled, fullscreenPause, weeklyReportEnabled
         case islandWidth, expandedHeight, pillPadding
@@ -61,6 +68,8 @@ struct Config: Codable {
         standReminderMinutes = try c.decodeIfPresent(Int.self, forKey: .standReminderMinutes) ?? 60
         breakResetMinutes = try c.decodeIfPresent(Int.self, forKey: .breakResetMinutes) ?? 5
         repeatReminderMinutes = try c.decodeIfPresent(Int.self, forKey: .repeatReminderMinutes) ?? 15
+        lockResetMinutes = max(1, try c.decodeIfPresent(Int.self, forKey: .lockResetMinutes) ?? 3)
+        reminderDisplay = (try? c.decode(ReminderDisplay.self, forKey: .reminderDisplay)) ?? .notch
         paused = try c.decodeIfPresent(Bool.self, forKey: .paused) ?? false
         islandEnabled = try c.decodeIfPresent(Bool.self, forKey: .islandEnabled) ?? true
         escalateReminders = try c.decodeIfPresent(Bool.self, forKey: .escalateReminders) ?? true
@@ -95,6 +104,8 @@ struct Config: Codable {
         try c.encode(waterReminderMinutes, forKey: .waterReminderMinutes)
         try c.encode(standReminderMinutes, forKey: .standReminderMinutes)
         try c.encode(breakResetMinutes, forKey: .breakResetMinutes)
+        try c.encode(lockResetMinutes, forKey: .lockResetMinutes)
+        try c.encode(reminderDisplay, forKey: .reminderDisplay)
         try c.encode(repeatReminderMinutes, forKey: .repeatReminderMinutes)
         try c.encode(quietPeriods, forKey: .quietPeriods)
         try c.encode(reminderStyle, forKey: .reminderStyle)
@@ -136,6 +147,12 @@ struct StatsStore: Codable {
     var lastWeeklyReportWeek: String?   // 上次已弹出周报的周（避免重复弹）
     var ongoingSessionStart: TimeInterval?  // 进行中会话的起点（重启/更新后接着算）
     var lastActiveAt: TimeInterval?         // 最后一次检测到活跃的时间（崩溃/退出后收尾用）
+    var sessionBootID: String?
+    var sessionAwakeTime: TimeInterval?
+    var sessionSuspendedAt: TimeInterval?
+    var sessionExcludedSeconds: TimeInterval?
+    var sessionWaterAlert: Date?
+    var sessionStandAlert: Date?
 }
 
 // MARK: - 工具

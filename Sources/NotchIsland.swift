@@ -22,6 +22,7 @@ class IslandModel: ObservableObject {
     @Published var pillIcon = "cup.and.saucer"
     @Published var pillText = ""
     @Published var pillTint = Color.white
+    @Published var overdue = false
     // 展开态（看板 / 提醒共用）
     @Published var bigIcon = "cup.and.saucer"
     @Published var line1 = ""
@@ -37,7 +38,7 @@ class IslandModel: ObservableObject {
     var reminderLevel = 0
 
     // 刘海下沿深度（胶囊高度与刘海齐平，不往下凸）
-    var notchDepth: CGFloat = 38
+    @Published var notchDepth: CGFloat = 38
 
     // 可调外观（设置里拉动条实时预览）
     @Published var pillWidth: CGFloat = 320        // 胶囊宽度
@@ -91,7 +92,7 @@ struct IslandView: View {
             if !model.pillText.isEmpty {
                 Text(model.pillText)
                     .font(.system(size: 12, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.white)
+                    .foregroundStyle(model.overdue ? Color.red : Color.white)
             }
         }
         .padding(.horizontal, model.earPadding)
@@ -166,6 +167,15 @@ struct IslandView: View {
 class NotchIslandController {
     let model = IslandModel()
     var onRightClick: (() -> Void)?
+    var display: ReminderDisplay = .notch {
+        didSet {
+            guard oldValue != display else { return }
+            reminderDisplayID = nil
+            reposition(animated: false)
+        }
+    }
+    private var reminderDisplayID: CGDirectDisplayID?
+    private var suspended = false
     private var panel: NSPanel?
     private var hosting: IslandHostingView?
     private var collapseWork: DispatchWorkItem?    // 看板自动收起
@@ -184,6 +194,7 @@ class NotchIslandController {
     // MARK: 生命周期
 
     func start(enabled: Bool) {
+        suspended = false
         islandEnabled = enabled
         ensurePanel()
         if enabled {
@@ -195,10 +206,6 @@ class NotchIslandController {
 
     private func ensurePanel() {
         if panel != nil { return }
-        // 用目标屏幕的真实刘海深度
-        if let screen = targetScreen(), screen.safeAreaInsets.top > 0 {
-            model.notchDepth = screen.safeAreaInsets.top
-        }
         let size = model.size
         let panel = NSPanel(contentRect: NSRect(origin: .zero, size: size),
                             styleMask: [.borderless, .nonactivatingPanel],
@@ -234,26 +241,55 @@ class NotchIslandController {
     // MARK: 位置与尺寸（顶边永远贴屏幕顶部）
 
     private func targetScreen() -> NSScreen? {
-        NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.main ?? NSScreen.screens.first
+        if model.mode == .reminder || model.overdue {
+            if let id = reminderDisplayID,
+               let screen = NSScreen.screens.first(where: { $0.displayID == id }) { return screen }
+            let screen = display.screen()
+            reminderDisplayID = screen?.displayID
+            return screen
+        }
+        return (display == .primary ? ReminderDisplay.primary : .notch).screen()
     }
 
-    private func frameFor(size: NSSize) -> NSRect {
-        guard let screen = targetScreen() else { return NSRect(origin: .zero, size: size) }
-        let x = screen.frame.midX - size.width / 2
-        let y = screen.frame.maxY - size.height   // 顶边贴死屏幕顶，与刘海融为一体
-        return NSRect(x: x, y: y, width: size.width, height: size.height)
+    func setOverdue(_ overdue: Bool) {
+        guard model.overdue != overdue else { return }
+        model.overdue = overdue
+        if !overdue, model.mode != .reminder { reminderDisplayID = nil }
+        if model.mode == .pill { reposition(animated: false) }
+    }
+
+    func clearPresentation() {
+        collapseWork?.cancel()
+        reminderWork?.cancel()
+        model.onAcknowledge = nil
+        model.onIgnored = nil
+        model.reminderLevel = 0
+        model.overdue = false
+        reminderDisplayID = nil
+        setMode(.pill, animated: false)
+        if !islandEnabled { panel?.orderOut(nil) }
+    }
+
+    func suspend() {
+        suspended = true
+        clearPresentation()
+        panel?.orderOut(nil)
     }
 
     // 弹簧曲线伸缩：只由窗口动画驱动，内容钉在顶部、背景铺满，三态连贯
     private func reposition(animated: Bool) {
-        guard let panel = panel, let hosting = hosting else { return }
+        guard let panel = panel, let hosting = hosting, let screen = targetScreen() else { return }
+        let depth = screen.safeAreaInsets.top > 0 ? screen.safeAreaInsets.top : 38
+        if model.notchDepth != depth { model.notchDepth = depth }
         let newSize = model.size
         // hosting 高度立即就位、顶边对齐容器顶边；窗口动画期间保持钉顶
         hosting.setFrameSize(NSSize(width: panel.contentView?.bounds.width ?? newSize.width,
                                     height: newSize.height))
         hosting.setFrameOrigin(NSPoint(x: 0,
                                        y: (panel.contentView?.bounds.height ?? newSize.height) - newSize.height))
-        let frame = frameFor(size: newSize)
+        let frame = NSRect(x: screen.frame.midX - newSize.width / 2,
+                           y: screen.frame.maxY - newSize.height,
+                           width: newSize.width, height: newSize.height)
         if animated {
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.5
@@ -336,7 +372,9 @@ class NotchIslandController {
     // level 0 = 普通提醒（25 秒自动收起）；level ≥1 = 升级提醒（更大、必须手动点掉）
     func showReminder(icon: String, title: String, message: String, level: Int = 0,
                       onAcknowledge: @escaping () -> Void, onIgnored: (() -> Void)? = nil) {
+        guard !suspended else { return }
         ensurePanel()
+        reminderDisplayID = display.screen()?.displayID
         collapseWork?.cancel()
         reminderWork?.cancel()
         model.bigIcon = icon
@@ -345,8 +383,9 @@ class NotchIslandController {
         model.reminderLevel = level
         model.onAcknowledge = onAcknowledge
         model.onIgnored = onIgnored
+        let sameScreen = panel?.screen?.displayID == reminderDisplayID
+        setMode(.reminder, animated: sameScreen)
         panel?.orderFrontRegardless()
-        setMode(.reminder)
 
         if level == 0 {
             // 25 秒未确认自动收起（不算确认，触发升级逻辑）
@@ -358,7 +397,9 @@ class NotchIslandController {
 
     // 休息打卡 / 周报：短暂展开的卡片，默认 4 秒自动收起
     func showCelebration(title: String, message: String, duration: TimeInterval = 4) {
+        guard !suspended else { return }
         ensurePanel()
+        reminderDisplayID = display.screen()?.displayID
         collapseWork?.cancel()
         reminderWork?.cancel()
         model.bigIcon = "checkmark.circle.fill"
@@ -367,8 +408,9 @@ class NotchIslandController {
         model.reminderLevel = 0
         model.onAcknowledge = nil
         model.onIgnored = nil
+        let sameScreen = panel?.screen?.displayID == reminderDisplayID
+        setMode(.reminder, animated: sameScreen)
         panel?.orderFrontRegardless()
-        setMode(.reminder)
 
         let work = DispatchWorkItem { [weak self] in self?.collapseFromReminder(ack: false) }
         reminderWork = work
@@ -384,7 +426,8 @@ class NotchIslandController {
         model.onAcknowledge = nil
         model.onIgnored = nil
         model.reminderLevel = 0
-        setMode(.pill)
+        if !model.overdue { reminderDisplayID = nil }
+        setMode(.pill, animated: model.overdue || display != .pointer)
         if !islandEnabled { panel?.close() }
     }
 }
