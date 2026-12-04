@@ -50,6 +50,7 @@ class ControlCenterModel: ObservableObject {
     // 外观（滑条实时预览）
     @Published var islandWidth: Double = 320 { didSet { changed() } }
     @Published var expandedHeight: Double = 122 { didSet { changed() } }
+    @Published var pillHeightTrim = Config.defaultPillHeightTrim { didSet { changed() } }
     @Published var pillPadding: Double = 20 { didSet { changed() } }
 
     // 提醒
@@ -356,11 +357,26 @@ struct ControlCenterView: View {
                 Slider(value: $model.pillPadding, in: 8...100, step: 2)
             }
 
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(L.t("刘海胶囊高度微调", "Notch capsule height adjustment"))
+                        .foregroundStyle(.white.opacity(0.55))
+                    Spacer()
+                    Text(model.pillHeightTrim == 0
+                         ? L.t("齐平", "Flush") : "−\(Int(model.pillHeightTrim)) pt")
+                        .monospacedDigit()
+                }
+                .font(.system(size: 12))
+                Slider(value: $model.pillHeightTrim, in: Config.pillHeightTrimRange, step: 1)
+                    .accessibilityLabel(L.t("缩短刘海胶囊的点数", "Notch capsule height reduction in points"))
+            }
+
             HStack {
                 Button(L.t("恢复默认尺寸", "Reset size")) {
                     model.islandWidth = 320
                     model.expandedHeight = 122
                     model.pillPadding = 20
+                    model.pillHeightTrim = Config.defaultPillHeightTrim
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 12))
@@ -368,8 +384,8 @@ struct ControlCenterView: View {
                 Spacer()
             }
 
-            Text(L.t("胶囊高度始终与刘海齐平；宽度越宽，刘海两侧的「耳朵」内容越宽松。",
-                     "Capsule height always matches the notch; a wider capsule gives the side ears more room."))
+            Text(L.t("缩短高度可让刘海两侧的胶囊更薄。宽度越宽，两侧内容越宽松。",
+                     "Reduce the height for a slimmer capsule beside the notch. A wider capsule gives the side content more room."))
                 .font(.system(size: 11))
                 .foregroundStyle(.white.opacity(0.4))
                 .fixedSize(horizontal: false, vertical: true)

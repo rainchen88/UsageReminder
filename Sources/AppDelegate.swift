@@ -102,7 +102,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         // 灵动岛：左键看板，右键控制台
         island.onRightClick = { [weak self] in self?.toggleSettings() }
-        island.applyAppearance(width: CGFloat(config.islandWidth), expandedHeight: CGFloat(config.expandedHeight), earPadding: CGFloat(config.pillPadding))
+        island.applyAppearance(width: CGFloat(config.islandWidth), expandedHeight: CGFloat(config.expandedHeight), earPadding: CGFloat(config.pillPadding),
+                               pillHeightTrim: CGFloat(config.pillHeightTrim))
         updateIsland(Date())
         if availability.isAvailable { island.start(enabled: config.islandEnabled) }
         Timer.scheduledTimer(withTimeInterval: pollInterval, repeats: true) { [weak self] _ in self?.poll() }
@@ -573,6 +574,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         m.islandWidth = config.islandWidth
         m.expandedHeight = config.expandedHeight
         m.pillPadding = config.pillPadding
+        m.pillHeightTrim = config.pillHeightTrim
         m.waterTitle = config.waterTitle
         m.waterMessage = config.waterMessage
         m.standTitle = config.standTitle
@@ -605,13 +607,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         config.islandWidth = m.islandWidth
         config.expandedHeight = m.expandedHeight
         config.pillPadding = m.pillPadding
+        config.pillHeightTrim = m.pillHeightTrim
         config.waterTitle = m.waterTitle
         config.waterMessage = m.waterMessage
         config.standTitle = m.standTitle
         config.standMessage = m.standMessage
         saveConfig()
 
-        island.applyAppearance(width: CGFloat(m.islandWidth), expandedHeight: CGFloat(m.expandedHeight), earPadding: CGFloat(m.pillPadding))
+        island.applyAppearance(width: CGFloat(m.islandWidth), expandedHeight: CGFloat(m.expandedHeight), earPadding: CGFloat(m.pillPadding),
+                               pillHeightTrim: CGFloat(m.pillHeightTrim))
         island.display = config.reminderDisplay
         if availability.isAvailable { island.start(enabled: config.islandEnabled) }
         applyLaunchAtLogin(m.launchAtLogin)

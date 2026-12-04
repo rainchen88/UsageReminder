@@ -42,6 +42,9 @@ struct Config: Codable {
     var weeklyReportEnabled: Bool = true // 每周一健康报告
     var islandWidth: Double = 320        // 灵动岛胶囊宽度（pt）
     var expandedHeight: Double = 122     // 展开看板的内容高度（pt，不含刘海区）
+    static let defaultPillHeightTrim: Double = 2
+    static let pillHeightTrimRange: ClosedRange<Double> = 0...10
+    var pillHeightTrim = Self.defaultPillHeightTrim
     var pillPadding: Double = 20         // 胶囊「耳朵」内容离左右边缘的距离（pt）
     // 自定义提醒文案：空字符串 = 用默认文案；正文支持 {分钟} 占位符
     var waterTitle: String = ""
@@ -57,7 +60,7 @@ struct Config: Codable {
         case lockResetMinutes, reminderDisplay
         case repeatReminderMinutes, quietPeriods, reminderStyle, islandEnabled, paused
         case escalateReminders, breakPraiseEnabled, fullscreenPause, weeklyReportEnabled
-        case islandWidth, expandedHeight, pillPadding
+        case islandWidth, expandedHeight, pillPadding, pillHeightTrim
         case waterTitle, waterMessage, standTitle, standMessage
         case gentleMode, quietHoursStart, quietHoursEnd   // 仅用于读取旧配置
     }
@@ -78,6 +81,8 @@ struct Config: Codable {
         weeklyReportEnabled = try c.decodeIfPresent(Bool.self, forKey: .weeklyReportEnabled) ?? true
         islandWidth = try c.decodeIfPresent(Double.self, forKey: .islandWidth) ?? 320
         expandedHeight = try c.decodeIfPresent(Double.self, forKey: .expandedHeight) ?? 122
+        let trim = try c.decodeIfPresent(Double.self, forKey: .pillHeightTrim) ?? Self.defaultPillHeightTrim
+        pillHeightTrim = min(Self.pillHeightTrimRange.upperBound, max(Self.pillHeightTrimRange.lowerBound, trim))
         pillPadding = try c.decodeIfPresent(Double.self, forKey: .pillPadding) ?? 20
         waterTitle = try c.decodeIfPresent(String.self, forKey: .waterTitle) ?? ""
         waterMessage = try c.decodeIfPresent(String.self, forKey: .waterMessage) ?? ""
@@ -118,6 +123,7 @@ struct Config: Codable {
         try c.encode(islandWidth, forKey: .islandWidth)
         try c.encode(expandedHeight, forKey: .expandedHeight)
         try c.encode(pillPadding, forKey: .pillPadding)
+        try c.encode(pillHeightTrim, forKey: .pillHeightTrim)
         try c.encode(waterTitle, forKey: .waterTitle)
         try c.encode(waterMessage, forKey: .waterMessage)
         try c.encode(standTitle, forKey: .standTitle)

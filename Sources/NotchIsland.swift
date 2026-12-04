@@ -4,7 +4,7 @@ import SwiftUI
 // MARK: - 常驻灵动岛（刘海胶囊）
 // 与物理刘海融为一体的设计：
 //   · 顶边贴屏幕顶，顶部两侧是向外展开的弧形「肩膀」，与刘海肩部曲线一致
-//   · 胶囊与刘海同高（不往下凸、不挡界面），内容放在刘海两侧的耳朵上
+//   · 胶囊高度可随刘海深度微调，内容放在刘海两侧的耳朵上
 //   · 纯黑背景，仅底部圆角，带柔和投影
 // 三种形态：
 //   pill      常驻胶囊：左耳图标 + 右耳分钟数
@@ -39,15 +39,21 @@ class IslandModel: ObservableObject {
 
     // 刘海下沿深度（胶囊高度与刘海齐平，不往下凸）
     @Published var notchDepth: CGFloat = 38
+    @Published var hasNotch = false
+    @Published var pillHeightTrim = CGFloat(Config.defaultPillHeightTrim)
 
     // 可调外观（设置里拉动条实时预览）
     @Published var pillWidth: CGFloat = 320        // 胶囊宽度
     @Published var expandedHeight: CGFloat = 122   // 展开看板内容高度
     @Published var earPadding: CGFloat = 20        // 耳朵内容离左右边缘距离
 
+    var pillHeight: CGFloat {
+        hasNotch ? max(min(22, notchDepth), notchDepth - pillHeightTrim) : notchDepth
+    }
+
     var size: NSSize {
         switch mode {
-        case .pill:      return NSSize(width: pillWidth, height: notchDepth)
+        case .pill:      return NSSize(width: pillWidth, height: pillHeight)
         case .dashboard: return NSSize(width: pillWidth + 60, height: notchDepth + expandedHeight)
         case .reminder:
             return reminderLevel == 0
@@ -97,7 +103,7 @@ struct IslandView: View {
         }
         .padding(.horizontal, model.earPadding)
         .frame(maxWidth: .infinity)
-        .frame(height: model.notchDepth)
+        .frame(height: model.pillHeight)
         .contentShape(Rectangle())
         .onTapGesture { model.onTapPill() }
     }
@@ -279,7 +285,9 @@ class NotchIslandController {
     // 弹簧曲线伸缩：只由窗口动画驱动，内容钉在顶部、背景铺满，三态连贯
     private func reposition(animated: Bool) {
         guard let panel = panel, let hosting = hosting, let screen = targetScreen() else { return }
-        let depth = screen.safeAreaInsets.top > 0 ? screen.safeAreaInsets.top : 38
+        let hasNotch = screen.safeAreaInsets.top > 0
+        let depth = hasNotch ? screen.safeAreaInsets.top : 38
+        if model.hasNotch != hasNotch { model.hasNotch = hasNotch }
         if model.notchDepth != depth { model.notchDepth = depth }
         let newSize = model.size
         // hosting 高度立即就位、顶边对齐容器顶边；窗口动画期间保持钉顶
@@ -321,8 +329,10 @@ class NotchIslandController {
     // MARK: 每 5 秒喂一次状态
 
     // 外观实时预览：滑条拖动时立即改变尺寸（弹簧动画过渡）
-    func applyAppearance(width: CGFloat, expandedHeight: CGFloat, earPadding: CGFloat) {
+    func applyAppearance(width: CGFloat, expandedHeight: CGFloat, earPadding: CGFloat, pillHeightTrim: CGFloat) {
         let sizeChanged = width != model.pillWidth || expandedHeight != model.expandedHeight
+            || pillHeightTrim != model.pillHeightTrim
+        model.pillHeightTrim = pillHeightTrim
         model.pillWidth = width
         model.expandedHeight = expandedHeight
         model.earPadding = earPadding

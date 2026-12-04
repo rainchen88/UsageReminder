@@ -58,12 +58,15 @@ enum SessionTimingTests {
         precondition(config.reminderStyle == .gentle && config.quietPeriods == [[22, 8]])
         precondition(config.standReminderMinutes == 23 && config.waterReminderMinutes == 0)
         precondition(config.lockResetMinutes == 3 && config.reminderDisplay == .notch)
+        precondition(config.pillHeightTrim == Config.defaultPillHeightTrim)
+        config.pillHeightTrim = 4
         config.reminderDisplay = .pointer
         config.lockResetMinutes = 7
         config.repeatReminderMinutes = 11
         let encoded = try JSONEncoder().encode(config)
         config = try decoder.decode(Config.self, from: encoded)
         precondition(config.reminderDisplay == .pointer && config.lockResetMinutes == 7)
+        precondition(config.pillHeightTrim == 4)
         precondition(config.repeatReminderMinutes == 11 && config.standReminderMinutes == 23)
 
         let legacyStats = try decoder.decode(StatsStore.self, from: Data(#"{"days":{},"ongoingSessionStart":100,"lastActiveAt":200}"#.utf8))
