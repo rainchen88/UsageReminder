@@ -40,6 +40,7 @@ class IslandModel: ObservableObject {
     // 刘海下沿深度（胶囊高度与刘海齐平，不往下凸）
     @Published var notchDepth: CGFloat = 38
     @Published var hasNotch = false
+    @Published var menuBarDepth: CGFloat = 0
     @Published var pillHeightTrim = CGFloat(Config.defaultPillHeightTrim)
 
     // 可调外观（设置里拉动条实时预览）
@@ -48,7 +49,9 @@ class IslandModel: ObservableObject {
     @Published var earPadding: CGFloat = 20        // 耳朵内容离左右边缘距离
 
     var pillHeight: CGFloat {
-        hasNotch ? max(min(22, notchDepth), notchDepth - pillHeightTrim) : notchDepth
+        guard hasNotch else { return notchDepth }
+        let flushHeight = max(notchDepth, menuBarDepth)
+        return max(min(22, flushHeight), flushHeight - pillHeightTrim)
     }
 
     var size: NSSize {
@@ -287,6 +290,9 @@ class NotchIslandController {
         guard let panel = panel, let hosting = hosting, let screen = targetScreen() else { return }
         let hasNotch = screen.safeAreaInsets.top > 0
         let depth = hasNotch ? screen.safeAreaInsets.top : 38
+        // The menu bar can extend below the camera housing's safe area by a few pixels.
+        let menuBarDepth = screen.frame.maxY - screen.visibleFrame.maxY
+        if model.menuBarDepth != menuBarDepth { model.menuBarDepth = menuBarDepth }
         if model.hasNotch != hasNotch { model.hasNotch = hasNotch }
         if model.notchDepth != depth { model.notchDepth = depth }
         let newSize = model.size
