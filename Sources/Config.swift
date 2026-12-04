@@ -39,6 +39,7 @@ struct Config: Codable {
     var escalateReminders: Bool = true   // 提醒被忽略后逐渐加强
     var breakPraiseEnabled: Bool = true  // 休息打卡鼓励
     var fullscreenPause: Bool = true     // 全屏（会议/视频）时自动免打扰
+    var eyeReminderEnabled = false
     var weeklyReportEnabled: Bool = true // 每周一健康报告
     var islandWidth: Double = 320        // 灵动岛胶囊宽度（pt）
     var expandedHeight: Double = 122     // 展开看板的内容高度（pt，不含刘海区）
@@ -59,7 +60,7 @@ struct Config: Codable {
         case waterReminderMinutes, standReminderMinutes, breakResetMinutes
         case lockResetMinutes, reminderDisplay
         case repeatReminderMinutes, quietPeriods, reminderStyle, islandEnabled, paused
-        case escalateReminders, breakPraiseEnabled, fullscreenPause, weeklyReportEnabled
+        case escalateReminders, breakPraiseEnabled, fullscreenPause, weeklyReportEnabled, eyeReminderEnabled
         case islandWidth, expandedHeight, pillPadding, pillHeightTrim
         case waterTitle, waterMessage, standTitle, standMessage
         case gentleMode, quietHoursStart, quietHoursEnd   // 仅用于读取旧配置
@@ -78,6 +79,7 @@ struct Config: Codable {
         escalateReminders = try c.decodeIfPresent(Bool.self, forKey: .escalateReminders) ?? true
         breakPraiseEnabled = try c.decodeIfPresent(Bool.self, forKey: .breakPraiseEnabled) ?? true
         fullscreenPause = try c.decodeIfPresent(Bool.self, forKey: .fullscreenPause) ?? true
+        eyeReminderEnabled = try c.decodeIfPresent(Bool.self, forKey: .eyeReminderEnabled) ?? false
         weeklyReportEnabled = try c.decodeIfPresent(Bool.self, forKey: .weeklyReportEnabled) ?? true
         islandWidth = try c.decodeIfPresent(Double.self, forKey: .islandWidth) ?? 320
         expandedHeight = try c.decodeIfPresent(Double.self, forKey: .expandedHeight) ?? 122
@@ -119,6 +121,7 @@ struct Config: Codable {
         try c.encode(escalateReminders, forKey: .escalateReminders)
         try c.encode(breakPraiseEnabled, forKey: .breakPraiseEnabled)
         try c.encode(fullscreenPause, forKey: .fullscreenPause)
+        try c.encode(eyeReminderEnabled, forKey: .eyeReminderEnabled)
         try c.encode(weeklyReportEnabled, forKey: .weeklyReportEnabled)
         try c.encode(islandWidth, forKey: .islandWidth)
         try c.encode(expandedHeight, forKey: .expandedHeight)
@@ -159,6 +162,7 @@ struct StatsStore: Codable {
     var sessionExcludedSeconds: TimeInterval?
     var sessionWaterAlert: Date?
     var sessionStandAlert: Date?
+    var sessionEyeReminderAt: TimeInterval?
 }
 
 // MARK: - 工具

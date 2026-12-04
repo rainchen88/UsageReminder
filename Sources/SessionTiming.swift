@@ -33,6 +33,10 @@ enum SessionTiming {
         max(0, end.timeIntervalSince(start) - excluded)
     }
 
+    static func eyeReminderDue(continuous: TimeInterval, since lastReminder: TimeInterval?) -> Bool {
+        continuous - (lastReminder ?? 0) >= 20 * 60
+    }
+
     static func overdue(_ continuous: TimeInterval, standMinutes: Int) -> TimeInterval? {
         let threshold = Double(standMinutes) * 60
         guard standMinutes > 0, continuous >= threshold else { return nil }

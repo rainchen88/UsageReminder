@@ -45,6 +45,7 @@ class ControlCenterModel: ObservableObject {
     @Published var escalateReminders = true { didSet { changed() } }
     @Published var breakPraiseEnabled = true { didSet { changed() } }
     @Published var fullscreenPause = true { didSet { changed() } }
+    @Published var eyeReminderEnabled = false { didSet { changed() } }
     @Published var weeklyReportEnabled = true { didSet { changed() } }
 
     // 外观（滑条实时预览）
@@ -245,6 +246,17 @@ struct ControlCenterView: View {
             Toggle(L.t("休息打卡鼓励", "Break celebration"), isOn: $model.breakPraiseEnabled)
             Toggle(L.t("全屏时自动免打扰（会议/视频）", "Auto quiet when fullscreen"), isOn: $model.fullscreenPause)
             Toggle(L.t("每周一健康报告", "Weekly report on Mondays"), isOn: $model.weeklyReportEnabled)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Toggle(L.t("20-20-20 护眼提醒", "20-20-20 eye break"), isOn: $model.eyeReminderEnabled)
+                    Spacer()
+                    Button(L.t("预览", "Preview")) { model.onPreview("eye") }
+                }
+                Text(L.t("每用屏 20 分钟，提醒你看向约 6 米外 20 秒。",
+                         "Every 20 minutes of screen time, look about 20 feet away for 20 seconds."))
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.55))
+            }
 
             Divider().background(.white.opacity(0.15))
 

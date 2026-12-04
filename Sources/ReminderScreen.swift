@@ -23,6 +23,7 @@ extension ReminderDisplay {
 
 final class StrongReminderController {
     private var panel: NSPanel?
+    var isShowing: Bool { panel?.isVisible == true }
 
     func show(title: String, message: String, display: ReminderDisplay, onDisable: (() -> Void)?) {
         guard panel == nil, let screen = display.screen() else { return }

@@ -52,6 +52,11 @@ enum SessionTimingTests {
         precondition(SessionTiming.overdue(1_260, standMinutes: 20) == 60)
         precondition(SessionTiming.overdue(10_000, standMinutes: 0) == nil)
 
+        precondition(!SessionTiming.eyeReminderDue(continuous: 1_199, since: nil))
+        precondition(SessionTiming.eyeReminderDue(continuous: 1_200, since: nil))
+        precondition(!SessionTiming.eyeReminderDue(continuous: 2_499, since: 1_300))
+        precondition(SessionTiming.eyeReminderDue(continuous: 2_500, since: 1_300))
+
         let legacy = Data(#"{"gentleMode":true,"quietHoursStart":22,"quietHoursEnd":8,"standReminderMinutes":23,"waterReminderMinutes":0}"#.utf8)
         let decoder = JSONDecoder()
         var config = try decoder.decode(Config.self, from: legacy)
@@ -59,6 +64,8 @@ enum SessionTimingTests {
         precondition(config.standReminderMinutes == 23 && config.waterReminderMinutes == 0)
         precondition(config.lockResetMinutes == 3 && config.reminderDisplay == .notch)
         precondition(config.pillHeightTrim == Config.defaultPillHeightTrim)
+        precondition(!config.eyeReminderEnabled)
+        config.eyeReminderEnabled = true
         config.pillHeightTrim = 4
         config.reminderDisplay = .pointer
         config.lockResetMinutes = 7
@@ -66,7 +73,7 @@ enum SessionTimingTests {
         let encoded = try JSONEncoder().encode(config)
         config = try decoder.decode(Config.self, from: encoded)
         precondition(config.reminderDisplay == .pointer && config.lockResetMinutes == 7)
-        precondition(config.pillHeightTrim == 4)
+        precondition(config.pillHeightTrim == 4 && config.eyeReminderEnabled)
         precondition(config.repeatReminderMinutes == 11 && config.standReminderMinutes == 23)
 
         let legacyStats = try decoder.decode(StatsStore.self, from: Data(#"{"days":{},"ongoingSessionStart":100,"lastActiveAt":200}"#.utf8))

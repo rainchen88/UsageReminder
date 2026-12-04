@@ -29,6 +29,8 @@ class IslandModel: ObservableObject {
     @Published var line2 = ""
     @Published var line3 = ""
 
+    @Published var eyeAction: (() -> Void)?
+    @Published var eyeCountdownEnd: Date?
     var onAcknowledge: (() -> Void)?
     var onIgnored: (() -> Void)?
     var onTapPill: () -> Void = {}
@@ -156,6 +158,18 @@ struct IslandView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
+            if let action = model.eyeAction {
+                Button(L.t("开始", "Start"), action: action)
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityLabel(L.t("开始 20 秒护眼休息", "Start a 20-second eye break"))
+            }
+            if let end = model.eyeCountdownEnd {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Text("\(max(0, Int(ceil(end.timeIntervalSince(context.date))))) s")
+                        .font(.title2.monospacedDigit())
+                        .foregroundStyle(.white)
+                }
+            }
             Button(action: { model.onDismissReminder() }) {
                 Image(systemName: "xmark.circle.fill")
                     .font(.system(size: 20))
@@ -169,7 +183,9 @@ struct IslandView: View {
         .frame(height: 96)
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
-        .onTapGesture { model.onDismissReminder() }   // 点按也算确认
+        .onTapGesture {
+            if model.eyeAction == nil, model.eyeCountdownEnd == nil { model.onDismissReminder() }
+        }
     }
 }
 
@@ -185,6 +201,34 @@ class NotchIslandController {
     }
     private var reminderDisplayID: CGDirectDisplayID?
     private var suspended = false
+    var isPresentingReminder: Bool { model.mode == .reminder }
+    var isEyeCountdownRunning: Bool { model.eyeCountdownEnd != nil }
+
+    func showEyeReminder() {
+        showReminder(icon: "eye", title: L.t("该让眼睛休息一下了", "Time for an eye break"),
+                     message: L.t("看向约 6 米外，保持 20 秒。", "Look about 20 feet away for 20 seconds."),
+                     eyeAction: { [weak self] in self?.startEyeCountdown() }, onAcknowledge: {})
+    }
+
+    func cancelEyeReminder() {
+        guard model.eyeAction != nil || isEyeCountdownRunning else { return }
+        collapseFromReminder(ack: false)
+    }
+
+    private func startEyeCountdown() {
+        model.eyeAction = nil
+        model.eyeCountdownEnd = Date().addingTimeInterval(20)
+        model.line1 = L.t("看向远处", "Look into the distance")
+        model.line2 = L.t("计时结束时会响一声。", "A sound will play when time is up.")
+        reminderWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, self.isEyeCountdownRunning else { return }
+            NSSound.beep()
+            self.collapseFromReminder(ack: true)
+        }
+        reminderWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: work)
+    }
     private var panel: NSPanel?
     private var hosting: IslandHostingView?
     private var collapseWork: DispatchWorkItem?    // 看板自动收起
@@ -270,6 +314,8 @@ class NotchIslandController {
     func clearPresentation() {
         collapseWork?.cancel()
         reminderWork?.cancel()
+        model.eyeAction = nil
+        model.eyeCountdownEnd = nil
         model.onAcknowledge = nil
         model.onIgnored = nil
         model.reminderLevel = 0
@@ -387,6 +433,7 @@ class NotchIslandController {
 
     // level 0 = 普通提醒（25 秒自动收起）；level ≥1 = 升级提醒（更大、必须手动点掉）
     func showReminder(icon: String, title: String, message: String, level: Int = 0,
+                      eyeAction: (() -> Void)? = nil,
                       onAcknowledge: @escaping () -> Void, onIgnored: (() -> Void)? = nil) {
         guard !suspended else { return }
         ensurePanel()
@@ -397,6 +444,8 @@ class NotchIslandController {
         model.line1 = title
         model.line2 = message
         model.reminderLevel = level
+        model.eyeAction = eyeAction
+        model.eyeCountdownEnd = nil
         model.onAcknowledge = onAcknowledge
         model.onIgnored = onIgnored
         let sameScreen = panel?.screen?.displayID == reminderDisplayID
@@ -422,6 +471,8 @@ class NotchIslandController {
         model.line1 = title
         model.line2 = message
         model.reminderLevel = 0
+        model.eyeAction = nil
+        model.eyeCountdownEnd = nil
         model.onAcknowledge = nil
         model.onIgnored = nil
         let sameScreen = panel?.screen?.displayID == reminderDisplayID
@@ -439,6 +490,8 @@ class NotchIslandController {
         guard model.mode == .reminder else { return }
         reminderWork?.cancel()
         if ack { model.onAcknowledge?() } else { model.onIgnored?() }
+        model.eyeAction = nil
+        model.eyeCountdownEnd = nil
         model.onAcknowledge = nil
         model.onIgnored = nil
         model.reminderLevel = 0

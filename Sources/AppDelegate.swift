@@ -329,6 +329,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         stats.sessionExcludedSeconds = nil
         stats.sessionWaterAlert = nil
         stats.sessionStandAlert = nil
+        stats.sessionEyeReminderAt = nil
         lastWaterAlert = nil
         lastStandAlert = nil
         waterEscalation = 0
@@ -391,7 +392,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func checkReminders(now: Date) {
-        guard !config.paused, !inQuietHours(now), !fullscreenNow, sessionStart != nil else { return }
+        guard !config.paused, !inQuietHours(now), !fullscreenNow, sessionStart != nil else {
+            island.cancelEyeReminder()
+            return
+        }
+        guard !island.isEyeCountdownRunning else { return }
         let cont = continuous(at: now)
         let repeatSecs = Double(config.repeatReminderMinutes) * 60
 
@@ -424,6 +429,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             showReminder(icon: "drop.fill",
                          title: c.title, message: c.message,
                          snoozeKey: "water", level: waterEscalation)
+        } else if config.eyeReminderEnabled, !island.isPresentingReminder, !strongAlert.isShowing,
+                  SessionTiming.eyeReminderDue(continuous: cont, since: stats.sessionEyeReminderAt) {
+            stats.sessionEyeReminderAt = cont
+            saveStats()
+            NSSound.beep()
+            island.showEyeReminder()
         }
     }
 
@@ -570,6 +581,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         m.escalateReminders = config.escalateReminders
         m.breakPraiseEnabled = config.breakPraiseEnabled
         m.fullscreenPause = config.fullscreenPause
+        m.eyeReminderEnabled = config.eyeReminderEnabled
         m.weeklyReportEnabled = config.weeklyReportEnabled
         m.islandWidth = config.islandWidth
         m.expandedHeight = config.expandedHeight
@@ -603,6 +615,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         config.escalateReminders = m.escalateReminders
         config.breakPraiseEnabled = m.breakPraiseEnabled
         config.fullscreenPause = m.fullscreenPause
+        if config.eyeReminderEnabled != m.eyeReminderEnabled {
+            config.eyeReminderEnabled = m.eyeReminderEnabled
+            stats.sessionEyeReminderAt = m.eyeReminderEnabled && sessionStart != nil ? continuous(at: Date()) : nil
+            if !m.eyeReminderEnabled { island.cancelEyeReminder() }
+            saveStats()
+        }
+        if m.paused { island.cancelEyeReminder() }
         config.weeklyReportEnabled = m.weeklyReportEnabled
         config.islandWidth = m.islandWidth
         config.expandedHeight = m.expandedHeight
@@ -672,6 +691,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         case "stand":
             let c = reminderCopy(kind: "stand", mins: 63, tip: tip)
             showReminder(icon: "figure.stand", title: c.title, message: c.message, snoozeKey: nil)
+        case "eye":
+            island.showEyeReminder()
         case "escalated":
             // 直接演示升级形态（更大、必须手动关闭），不受升级开关影响
             island.showReminder(icon: "exclamationmark.triangle.fill",
@@ -731,7 +752,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: 每周健康报告（每周一 9 点后第一次轮询弹出）
 
     func checkWeeklyReport(now: Date) {
-        guard config.weeklyReportEnabled else { return }
+        guard config.weeklyReportEnabled, !island.isEyeCountdownRunning else { return }
         let cal = Calendar.current
         let weekday = cal.component(.weekday, from: now)   // 2 = 周一
         let hour = cal.component(.hour, from: now)
@@ -819,6 +840,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         config = c
+        if !c.eyeReminderEnabled { island.cancelEyeReminder() }
         island.display = config.reminderDisplay
         configModDate = try? configURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
     }
