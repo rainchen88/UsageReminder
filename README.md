@@ -7,7 +7,7 @@
 
 **[中文文档](README.zh-CN.md)**
 
-A lightweight macOS menu-bar app that watches your *real* keyboard/mouse activity and reminds you to drink water and stand up — before your back complains.
+A lightweight macOS app that tracks keyboard and mouse activity, shows how long you’ve been at your screen, and reminds you to drink water, stand up, or take a short eye break.
 
 <p align="center">
   <img src="docs/images/icon.png" width="128" alt="UsageReminder icon">
@@ -18,11 +18,13 @@ No permissions required. No network. No accounts. All data stays in a local JSON
 ## ✨ Features
 
 - **Real activity tracking** — reads the system's HID idle time; sleep and lock screen are handled automatically
-- **Always-on Dynamic Island** — a pure-black capsule fused with the MacBook notch (matching shoulder curves, flush top edge, zero extra height). The left ear shows a status icon, the right ear your live session minutes — glance up, no clicks needed
+- **Always-on Dynamic Island** — a capsule at the top of the screen shows your current session. On a MacBook with a notch, the collapsed capsule aligns with the bottom of the menu bar by default. Use **Appearance → Notch capsule height adjustment** to shorten it.
 - **Everything lives in the island** — left-click expands a mini dashboard (session, today, next reminder countdown); right-click opens the full settings panel. No menu-bar icon at all
 - **Reminders expand from the island** — water/stand alerts spring out of the capsule with a close button; modal alert and banner styles also available
-- **Configurable everything** — water reminder (default 45 min), stand reminder (60 min), break threshold (5 min), repeat interval (15 min)
-- **Smart repeat** — if you ignore a reminder and keep sitting, it nags you every 15 minutes until you actually take a break
+- **Multi-display reminders** — in **Reminders → Reminder display**, choose **Prefer notch display** (default), **Primary display**, or **Display under pointer**. The setting applies to Island and Alert. macOS places notification banners.
+- **Custom reminder intervals** — enter your own minutes in **General**. Defaults are 45 minutes for water, 60 for standing, and 15 between repeat reminders. The idle break threshold is 5 minutes by default.
+- **Persistent stand warning** — the always-on capsule shows a red icon and elapsed overtime when a stand break is overdue. It clears when you take a break and respects pause, quiet hours, and fullscreen quiet mode.
+- **Session recovery** — lock and sleep pause tracking. An interruption shorter than the configurable 3-minute threshold resumes the session. At or above that threshold, the next session starts fresh. A quick app restart on the same boot can resume a recent session.
 - **Multi-slot quiet hours** — lunch-break, evening and overnight presets in any combination (midnight-crossing supported); reminders pause, tracking continues
 - **Positive reinforcement** — a cheerful notification when you actually take that break
 - **Menu-bar dashboard** — current streak, countdown to next reminder, today's totals, last 7 days at a glance
@@ -31,6 +33,14 @@ No permissions required. No network. No accounts. All data stays in a local JSON
 - **Bilingual UI** — follows your system language (中文 / English)
 - **Launch at login** — one click in the menu
 - **Universal binary** — Apple Silicon & Intel
+
+## 20-20-20 eye breaks
+
+1. Right-click the island and open **General → 20-20-20 eye break**. The feature is off by default.
+2. After 20 minutes of continuous screen use, the island reminds you to look about 20 feet (6 meters) away. Click **Start** for a 20-second countdown. A sound marks the end.
+3. Use **Preview** next to the switch to try the countdown immediately.
+
+Eye-break reminders respect pause, quiet hours, and automatic fullscreen quiet mode. Starting the eye-break countdown leaves your usage session running.
 
 ## 📸 Screenshots
 
@@ -56,7 +66,8 @@ Left-click the island for a quick dashboard · right-click for settings.
 ```bash
 git clone https://github.com/rainchen88/UsageReminder.git
 cd UsageReminder
-./build.sh        # produces 久坐提醒.app (universal binary)
+bash Tests/run.sh # timing and configuration regression tests
+./build.sh        # produces 久坐提醒.app (universal binary) and a DMG
 ```
 
 Requires Xcode Command Line Tools (`xcode-select --install`).
@@ -66,7 +77,7 @@ Requires Xcode Command Line Tools (`xcode-select --install`).
 - Idle time comes from `IOHIDSystem → HIDIdleTime` (IOKit) — no Accessibility or Input Monitoring permission needed
 - Polls every 5 seconds; idle ≥ break threshold ⇒ break recorded, streak resets
 - Data lives in `~/Library/Application Support/UsageReminder/` (`config.json` + `data/stats.json`)
-- the island is a borderless NSPanel pinned to the top-center of the screen; strong alerts are native AppleScript dialogs; gentle mode uses standard notifications
+- The island uses a borderless AppKit panel pinned to the top center of the selected screen. Strong alerts use an AppKit panel, and gentle mode uses macOS notifications.
 
 ## 🗺 Roadmap
 
