@@ -101,6 +101,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         restoreSession(now: Date())
 
         // 灵动岛：左键看板，右键控制台
+        island.model.onStartEyeBreak = { [weak self] in
+            guard let self = self, self.availability.isAvailable else { return }
+            self.island.beginEyeBreak { [weak self] in self?.recordEyeBreak() }
+        }
+        island.model.onMarkEyeBreak = { [weak self] in self?.recordEyeBreak() }
         island.onRightClick = { [weak self] in self?.toggleSettings() }
         island.applyAppearance(width: CGFloat(config.islandWidth), expandedHeight: CGFloat(config.expandedHeight), earPadding: CGFloat(config.pillPadding),
                                pillHeightTrim: CGFloat(config.pillHeightTrim))
@@ -391,12 +396,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
+    private func recordEyeBreak() {
+        guard config.eyeReminderEnabled, availability.isAvailable else { return }
+        if sessionStart != nil { stats.sessionEyeReminderAt = continuous(at: Date()) }
+        saveStats()
+        island.dismissDashboard()
+    }
+
     func checkReminders(now: Date) {
+        guard !island.isEyeCountdownRunning else { return }
         guard !config.paused, !inQuietHours(now), !fullscreenNow, sessionStart != nil else {
             island.cancelEyeReminder()
             return
         }
-        guard !island.isEyeCountdownRunning else { return }
         let cont = continuous(at: now)
         let repeatSecs = Double(config.repeatReminderMinutes) * 60
 
@@ -434,7 +446,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             stats.sessionEyeReminderAt = cont
             saveStats()
             NSSound.beep()
-            island.showEyeReminder()
+            island.showEyeReminder(onCompleted: { [weak self] in self?.recordEyeBreak() },
+                                   onAlreadyRested: { [weak self] in self?.recordEyeBreak() })
         }
     }
 
@@ -509,6 +522,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     // 把当前状态喂给常驻灵动岛
     func updateIsland(_ now: Date) {
+        island.setEyeActionsEnabled(config.eyeReminderEnabled)
         let unit = L.t("分", "m")
         let d = today()
         var icon = "cup.and.saucer"
