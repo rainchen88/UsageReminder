@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.7.1 · 2026-12-05
+
+- 灵动岛看板与护眼提醒新增「现在休息」和「我刚休息过」。完成 20 秒倒计时或补记休息后，重新计算下次护眼提醒时间。喝水与站立提醒继续原来的计时。 / Start a 20-second eye break or log one you just took from the Island dashboard or reminder. Both restart the eye reminder interval and leave water and stand timers running.
+
 ## v0.7.0 · 2026-12-04
 
 - 新增可选的 20-20-20 护眼提醒，提供 20 秒倒计时和即时预览 / Optional 20-20-20 eye breaks with a 20-second countdown and instant preview.
