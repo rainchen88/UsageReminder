@@ -67,12 +67,14 @@ class IslandModel: ObservableObject {
         case .pill:      return NSSize(width: pillWidth, height: pillHeight)
         case .dashboard: return NSSize(width: pillWidth + 60, height: notchDepth + dashboardHeight)
         case .reminder:
-            return reminderLevel == 0
-                ? NSSize(width: pillWidth + 100, height: notchDepth + 96)
-                : NSSize(width: pillWidth + 180, height: notchDepth + 118)
+            if isEyeCard { return NSSize(width: pillWidth + 60, height: notchDepth + eyeCardHeight) }
+            return NSSize(width: pillWidth + 60, height: notchDepth + reminderHeight)
         }
     }
-    var dashboardHeight: CGFloat { expandedHeight + (eyeActionsEnabled ? 32 : 0) }
+    var reminderHeight: CGFloat { reminderLevel == 0 ? 112 : 128 }
+    var isEyeCard: Bool { eyeAction != nil || eyeCountdownEnd != nil }
+    var eyeCardHeight: CGFloat { expandedHeight + 32 }
+    var dashboardHeight: CGFloat { eyeActionsEnabled ? eyeCardHeight : expandedHeight }
     var bottomRadius: CGFloat { mode == .pill ? 13 : 20 }
 }
 
@@ -93,7 +95,7 @@ struct IslandView: View {
                 switch model.visibleMode {
                 case .pill:      pillContent
                 case .dashboard: dashboardContent
-                case .reminder:  reminderContent
+                case .reminder:  if model.isEyeCard { eyeCardContent } else { reminderContent }
                 }
             }
         }
@@ -141,16 +143,7 @@ struct IslandView: View {
     var dashboardContent: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    Image(systemName: model.bigIcon)
-                        .font(.system(size: 15, weight: .semibold))
-                        .frame(width: 22)
-                    Text(model.line1)
-                        .font(.system(size: 17, weight: .semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                }
-                .foregroundStyle(.white)
+                cardHeader(icon: model.bigIcon, dismissible: false)
                 Text(model.line2)
                     .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.62))
@@ -164,17 +157,7 @@ struct IslandView: View {
 
             if model.eyeActionsEnabled {
                 Spacer(minLength: 8)
-                Rectangle()
-                    .fill(.white.opacity(0.14))
-                    .frame(height: 1)
-                    .padding(.bottom, 10)
-                    .accessibilityHidden(true)
-                HStack(spacing: 8) {
-                    dashboardEyeButton(L.t("现在休息", "Rest now"), primary: true,
-                                       action: model.onStartEyeBreak)
-                    dashboardEyeButton(L.t("我刚休息过", "I just rested"), primary: false,
-                                       action: model.onMarkEyeBreak)
-                }
+                eyeBreakButtons(start: model.onStartEyeBreak, mark: model.onMarkEyeBreak)
             }
         }
         .padding(.horizontal, 30)
@@ -183,7 +166,7 @@ struct IslandView: View {
         .frame(height: model.dashboardHeight)
     }
 
-    private func dashboardEyeButton(_ title: String, primary: Bool, action: @escaping () -> Void) -> some View {
+    private func eyeBreakButton(_ title: String, primary: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 12, weight: .semibold))
@@ -199,63 +182,87 @@ struct IslandView: View {
     }
 
     private func eyeBreakButtons(start: @escaping () -> Void, mark: (() -> Void)?) -> some View {
-        HStack(spacing: 8) {
-            Button(L.t("现在休息", "Rest now"), action: start)
-                .buttonStyle(.borderedProminent)
-                .accessibilityLabel(L.t("现在开始护眼休息", "Start an eye break now"))
-            if let mark = mark {
-                Button(L.t("我刚休息过", "I just rested"), action: mark)
-                    .buttonStyle(.bordered)
-                    .accessibilityLabel(L.t("记一次护眼休息", "Log an eye break"))
+        VStack(spacing: 10) {
+            Rectangle()
+                .fill(.white.opacity(0.14))
+                .frame(height: 1)
+                .accessibilityHidden(true)
+            HStack(spacing: 8) {
+                eyeBreakButton(L.t("现在休息", "Rest now"), primary: true, action: start)
+                if let mark = mark {
+                    eyeBreakButton(L.t("我刚休息过", "I just rested"), primary: false, action: mark)
+                }
             }
         }
-        .controlSize(.small)
     }
 
-    // 提醒：图标 + 标题 + 文案 + 关闭按钮
-    var reminderContent: some View {
-        HStack(spacing: 12) {
-            Image(systemName: model.bigIcon)
-                .font(.title3)
-                .foregroundStyle(.white)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(model.line1)
-                    .font(.callout).bold()
-                    .foregroundStyle(.white)
-                Text(model.line2)
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.78))
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let action = model.eyeAction {
-                    eyeBreakButtons(start: action, mark: model.eyeAlreadyRested)
-                        .padding(.top, 4)
-                }
-            }
-            Spacer(minLength: 0)
-            if let end = model.eyeCountdownEnd {
+    private var eyeCardContent: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            cardHeader(icon: "eye", dismissible: true)
+            Text(model.line2)
+                .font(.system(size: 12))
+                .foregroundStyle(.white.opacity(0.62))
+                .lineLimit(2)
+            Spacer(minLength: 8)
+            if let action = model.eyeAction {
+                eyeBreakButtons(start: action, mark: model.eyeAlreadyRested)
+            } else if let end = model.eyeCountdownEnd {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
-                    Text("\(max(0, Int(ceil(end.timeIntervalSince(context.date))))) s")
+                    let seconds = max(0, Int(ceil(end.timeIntervalSince(context.date))))
+                    Text(L.t("\(seconds) 秒", "\(seconds) s"))
                         .font(.title2.monospacedDigit())
                         .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 30)
                 }
             }
-            Button(action: { model.onDismissReminder() }) {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 20))
-                    .foregroundStyle(.white.opacity(0.5))
-            }
-            .buttonStyle(.plain)
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 4)
-        .padding(.bottom, 12)
-        .frame(height: 96)
+        .padding(.horizontal, 30)
+        .padding(.vertical, 14)
         .frame(maxWidth: .infinity)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            if model.eyeAction == nil, model.eyeCountdownEnd == nil { model.onDismissReminder() }
+        .frame(height: model.eyeCardHeight)
+    }
+
+    private func cardHeader(icon: String, dismissible: Bool) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .semibold))
+                .frame(width: 22)
+                .accessibilityHidden(true)
+            Text(model.line1)
+                .font(.system(size: 17, weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 8)
+            if dismissible {
+                Button(action: model.onDismissReminder) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(.white.opacity(0.55))
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L.t("关闭提醒", "Dismiss reminder"))
+            }
         }
+        .foregroundStyle(.white)
+    }
+
+    private var reminderContent: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            cardHeader(icon: model.bigIcon, dismissible: true)
+            Text(model.line2)
+                .font(.system(size: 12))
+                .foregroundStyle(.white.opacity(0.62))
+                .lineLimit(model.reminderLevel == 0 ? 3 : 4)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 30)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity)
+        .frame(height: model.reminderHeight)
+        .contentShape(Rectangle())
+        .onTapGesture { model.onDismissReminder() }
     }
 }
 
