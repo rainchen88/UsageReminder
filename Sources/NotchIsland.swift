@@ -108,11 +108,19 @@ struct IslandView: View {
             Image(systemName: model.pillIcon)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(model.pillTint)
+                .frame(width: 24, height: min(24, model.pillHeight - 4))
+                .background(.white.opacity(0.10), in: Circle())
+                .accessibilityHidden(true)
             Spacer(minLength: 0)
             if !model.pillText.isEmpty {
-                Text(model.pillText)
-                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                Text(model.pillText.trimmingCharacters(in: .whitespaces))
+                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
                     .foregroundStyle(model.overdue ? Color.red : Color.white)
+                    .padding(.horizontal, 6)
+                    .frame(height: min(24, model.pillHeight - 4))
+                    .background(model.overdue ? Color.red.opacity(0.16) : Color.white.opacity(0.10),
+                                in: Capsule())
+                    .lineLimit(1)
             }
         }
         .padding(.horizontal, model.hasNotch ? max(16, model.earPadding) : model.earPadding)
@@ -120,40 +128,72 @@ struct IslandView: View {
         .frame(height: model.pillHeight)
         .contentShape(Rectangle())
         .onTapGesture { model.onTapPill() }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L.t("使用情况看板", "Usage dashboard"))
+        .accessibilityValue(model.pillText.trimmingCharacters(in: .whitespaces))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { model.onTapPill() }
     }
 
     // 看板：连续时长 / 今日累计 / 下次提醒
     var dashboardContent: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
                     Image(systemName: model.bigIcon)
-                        .font(.title3)
-                        .foregroundStyle(.white)
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(width: 22)
                     Text(model.line1)
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(.white)
-                    Spacer()
+                        .font(.system(size: 17, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                 }
+                .foregroundStyle(.white)
                 Text(model.line2)
                     .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.75))
+                    .foregroundStyle(.white.opacity(0.62))
                 Text(model.line3)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.75))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(model.overdue ? Color.red : Color.white.opacity(0.84))
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture { model.onTapPill() }
+
             if model.eyeActionsEnabled {
-                eyeBreakButtons(start: model.onStartEyeBreak, mark: model.onMarkEyeBreak)
+                Spacer(minLength: 8)
+                Rectangle()
+                    .fill(.white.opacity(0.14))
+                    .frame(height: 1)
+                    .padding(.bottom, 10)
+                    .accessibilityHidden(true)
+                HStack(spacing: 8) {
+                    dashboardEyeButton(L.t("现在休息", "Rest now"), primary: true,
+                                       action: model.onStartEyeBreak)
+                    dashboardEyeButton(L.t("我刚休息过", "I just rested"), primary: false,
+                                       action: model.onMarkEyeBreak)
+                }
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 6)
-        .padding(.bottom, 14)
-        .frame(height: model.dashboardHeight)
+        .padding(.horizontal, 30)
+        .padding(.vertical, model.eyeActionsEnabled ? 14 : 8)
         .frame(maxWidth: .infinity)
+        .frame(height: model.dashboardHeight)
+    }
 
+    private func dashboardEyeButton(_ title: String, primary: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity, minHeight: 30)
+                .foregroundStyle(primary ? Color.black : Color.white.opacity(0.9))
+                .background(primary ? Color.white : Color.white.opacity(0.12),
+                            in: RoundedRectangle(cornerRadius: 8))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func eyeBreakButtons(start: @escaping () -> Void, mark: (() -> Void)?) -> some View {
