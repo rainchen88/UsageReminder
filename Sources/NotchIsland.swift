@@ -18,6 +18,8 @@ enum IslandMode {
 
 class IslandModel: ObservableObject {
     @Published var mode: IslandMode = .pill
+    @Published var visibleMode: IslandMode = .pill
+    @Published var contentOpacity = 1.0
     // 胶囊态
     @Published var pillIcon = "cup.and.saucer"
     @Published var pillText = ""
@@ -65,12 +67,14 @@ class IslandModel: ObservableObject {
         case .pill:      return NSSize(width: pillWidth, height: pillHeight)
         case .dashboard: return NSSize(width: pillWidth + 60, height: notchDepth + dashboardHeight)
         case .reminder:
-            return reminderLevel == 0
-                ? NSSize(width: pillWidth + 100, height: notchDepth + 96)
-                : NSSize(width: pillWidth + 180, height: notchDepth + 118)
+            if isEyeCard { return NSSize(width: pillWidth + 60, height: notchDepth + eyeCardHeight) }
+            return NSSize(width: pillWidth + 60, height: notchDepth + reminderHeight)
         }
     }
-    var dashboardHeight: CGFloat { expandedHeight + (eyeActionsEnabled ? 32 : 0) }
+    var reminderHeight: CGFloat { reminderLevel == 0 ? 112 : 128 }
+    var isEyeCard: Bool { eyeAction != nil || eyeCountdownEnd != nil }
+    var eyeCardHeight: CGFloat { expandedHeight + 32 }
+    var dashboardHeight: CGFloat { eyeActionsEnabled ? eyeCardHeight : expandedHeight }
     var bottomRadius: CGFloat { mode == .pill ? 13 : 20 }
 }
 
@@ -88,14 +92,18 @@ struct IslandView: View {
         // 这里只放内容，贴底部（刘海下沿以下），随窗口下边缘移动
         ZStack(alignment: .bottom) {
             Group {
-                switch model.mode {
-                case .pill:      pillContent.transition(.opacity)
-                case .dashboard: dashboardContent.transition(.opacity)
-                case .reminder:  reminderContent.transition(.opacity)
+                switch model.visibleMode {
+                case .pill:      pillContent
+                case .dashboard: dashboardContent
+                case .reminder:  if model.isEyeCard { eyeCardContent } else { reminderContent }
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .clipped()
+        .padding(.top, model.visibleMode == .pill ? 0 : model.notchDepth)
+        .opacity(model.contentOpacity)
+        .allowsHitTesting(model.visibleMode == model.mode)
     }
 
     // 胶囊：左耳图标 + 右耳分钟数（中间被物理刘海挡住，正好空着）
@@ -104,112 +112,157 @@ struct IslandView: View {
             Image(systemName: model.pillIcon)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(model.pillTint)
+                .frame(width: 24, height: min(24, model.pillHeight - 4))
+                .background(.white.opacity(0.10), in: Circle())
+                .accessibilityHidden(true)
             Spacer(minLength: 0)
             if !model.pillText.isEmpty {
-                Text(model.pillText)
-                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                Text(model.pillText.trimmingCharacters(in: .whitespaces))
+                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
                     .foregroundStyle(model.overdue ? Color.red : Color.white)
+                    .padding(.horizontal, 6)
+                    .frame(height: min(24, model.pillHeight - 4))
+                    .background(model.overdue ? Color.red.opacity(0.16) : Color.white.opacity(0.10),
+                                in: Capsule())
+                    .lineLimit(1)
             }
         }
-        .padding(.horizontal, model.earPadding)
+        .padding(.horizontal, model.hasNotch ? max(16, model.earPadding) : model.earPadding)
         .frame(maxWidth: .infinity)
         .frame(height: model.pillHeight)
         .contentShape(Rectangle())
         .onTapGesture { model.onTapPill() }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L.t("使用情况看板", "Usage dashboard"))
+        .accessibilityValue(model.pillText.trimmingCharacters(in: .whitespaces))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { model.onTapPill() }
     }
 
     // 看板：连续时长 / 今日累计 / 下次提醒
     var dashboardContent: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 10) {
-                    Image(systemName: model.bigIcon)
-                        .font(.title3)
-                        .foregroundStyle(.white)
-                    Text(model.line1)
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(.white)
-                    Spacer()
-                }
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                cardHeader(icon: model.bigIcon, dismissible: false)
                 Text(model.line2)
                     .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.75))
+                    .foregroundStyle(.white.opacity(0.62))
                 Text(model.line3)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.75))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(model.overdue ? Color.red : Color.white.opacity(0.84))
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture { model.onTapPill() }
+
             if model.eyeActionsEnabled {
+                Spacer(minLength: 8)
                 eyeBreakButtons(start: model.onStartEyeBreak, mark: model.onMarkEyeBreak)
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 6)
-        .padding(.bottom, 14)
-        .frame(height: model.dashboardHeight)
+        .padding(.horizontal, 30)
+        .padding(.vertical, model.eyeActionsEnabled ? 14 : 8)
         .frame(maxWidth: .infinity)
+        .frame(height: model.dashboardHeight)
+    }
 
+    private func eyeBreakButton(_ title: String, primary: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity, minHeight: 30)
+                .foregroundStyle(primary ? Color.black : Color.white.opacity(0.9))
+                .background(primary ? Color.white : Color.white.opacity(0.12),
+                            in: RoundedRectangle(cornerRadius: 8))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func eyeBreakButtons(start: @escaping () -> Void, mark: (() -> Void)?) -> some View {
-        HStack(spacing: 8) {
-            Button(L.t("现在休息", "Rest now"), action: start)
-                .buttonStyle(.borderedProminent)
-                .accessibilityLabel(L.t("现在开始护眼休息", "Start an eye break now"))
-            if let mark = mark {
-                Button(L.t("我刚休息过", "I just rested"), action: mark)
-                    .buttonStyle(.bordered)
-                    .accessibilityLabel(L.t("记一次护眼休息", "Log an eye break"))
+        VStack(spacing: 10) {
+            Rectangle()
+                .fill(.white.opacity(0.14))
+                .frame(height: 1)
+                .accessibilityHidden(true)
+            HStack(spacing: 8) {
+                eyeBreakButton(L.t("现在休息", "Rest now"), primary: true, action: start)
+                if let mark = mark {
+                    eyeBreakButton(L.t("我刚休息过", "I just rested"), primary: false, action: mark)
+                }
             }
         }
-        .controlSize(.small)
     }
 
-    // 提醒：图标 + 标题 + 文案 + 关闭按钮
-    var reminderContent: some View {
-        HStack(spacing: 12) {
-            Image(systemName: model.bigIcon)
-                .font(.title3)
-                .foregroundStyle(.white)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(model.line1)
-                    .font(.callout).bold()
-                    .foregroundStyle(.white)
-                Text(model.line2)
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.78))
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let action = model.eyeAction {
-                    eyeBreakButtons(start: action, mark: model.eyeAlreadyRested)
-                        .padding(.top, 4)
-                }
-            }
-            Spacer(minLength: 0)
-            if let end = model.eyeCountdownEnd {
+    private var eyeCardContent: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            cardHeader(icon: "eye", dismissible: true)
+            Text(model.line2)
+                .font(.system(size: 12))
+                .foregroundStyle(.white.opacity(0.62))
+                .lineLimit(2)
+            Spacer(minLength: 8)
+            if let action = model.eyeAction {
+                eyeBreakButtons(start: action, mark: model.eyeAlreadyRested)
+            } else if let end = model.eyeCountdownEnd {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
-                    Text("\(max(0, Int(ceil(end.timeIntervalSince(context.date))))) s")
+                    let seconds = max(0, Int(ceil(end.timeIntervalSince(context.date))))
+                    Text(L.t("\(seconds) 秒", "\(seconds) s"))
                         .font(.title2.monospacedDigit())
                         .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 30)
                 }
             }
-            Button(action: { model.onDismissReminder() }) {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 20))
-                    .foregroundStyle(.white.opacity(0.5))
-            }
-            .buttonStyle(.plain)
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 4)
-        .padding(.bottom, 12)
-        .frame(height: 96)
+        .padding(.horizontal, 30)
+        .padding(.vertical, 14)
         .frame(maxWidth: .infinity)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            if model.eyeAction == nil, model.eyeCountdownEnd == nil { model.onDismissReminder() }
+        .frame(height: model.eyeCardHeight)
+    }
+
+    private func cardHeader(icon: String, dismissible: Bool) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .semibold))
+                .frame(width: 22)
+                .accessibilityHidden(true)
+            Text(model.line1)
+                .font(.system(size: 17, weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 8)
+            if dismissible {
+                Button(action: model.onDismissReminder) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(.white.opacity(0.55))
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L.t("关闭提醒", "Dismiss reminder"))
+            }
         }
+        .foregroundStyle(.white)
+    }
+
+    private var reminderContent: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            cardHeader(icon: model.bigIcon, dismissible: true)
+            Text(model.line2)
+                .font(.system(size: 12))
+                .foregroundStyle(.white.opacity(0.62))
+                .lineLimit(model.reminderLevel == 0 ? 3 : 4)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 30)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity)
+        .frame(height: model.reminderHeight)
+        .contentShape(Rectangle())
+        .onTapGesture { model.onDismissReminder() }
     }
 }
 
@@ -273,6 +326,11 @@ class NotchIslandController {
         reminderWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: work)
     }
+    private let silhouetteMask = CAShapeLayer()
+    private var drawnRadius: CGFloat = 13
+    private var drawnShoulder: CGFloat = 0
+    private var motionTimer: Timer?
+    private var positionedDisplayID: CGDirectDisplayID?
     private var panel: NSPanel?
     private var hosting: IslandHostingView?
     private var collapseWork: DispatchWorkItem?    // 看板自动收起
@@ -309,14 +367,12 @@ class NotchIslandController {
                             backing: .buffered,
                             defer: false)
         // 关键：hosting 钉在容器【顶部】（minYMargin 弹性底边）。
-        // 黑色背景 + 底部圆角直接画在容器 CALayer 上——图层随窗口动画同步拉伸，
+        // 黑色背景通过形状遮罩裁出顶部肩线与底部圆角——图层随窗口动画同步拉伸，
         // 不走 SwiftUI 渲染管线，展开/收起期间顶部始终实心黑色，不闪不露底
         let container = NSView(frame: NSRect(origin: .zero, size: size))
         container.wantsLayer = true
         container.layer?.backgroundColor = NSColor.black.cgColor
-        container.layer?.cornerRadius = model.bottomRadius
-        container.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]  // 仅底部两角
-        container.layer?.masksToBounds = true
+        container.layer?.mask = silhouetteMask
         let hosting = IslandHostingView(rootView: IslandView(model: model))
         hosting.frame = NSRect(origin: .zero, size: size)
         hosting.autoresizingMask = [.width, .minYMargin]   // 宽度跟随，顶部钉住
@@ -376,50 +432,135 @@ class NotchIslandController {
         panel?.orderOut(nil)
     }
 
-    // 弹簧曲线伸缩：只由窗口动画驱动，内容钉在顶部、背景铺满，三态连贯
     private func reposition(animated: Bool) {
-        guard let panel = panel, let hosting = hosting, let screen = targetScreen() else { return }
-        let hasNotch = screen.safeAreaInsets.top > 0
-        let depth = hasNotch ? screen.safeAreaInsets.top : 38
-        // The menu bar can extend below the camera housing's safe area by a few pixels.
+        motionTimer?.invalidate()
+        motionTimer = nil
+        let targetMode = model.mode
+        guard let panel = panel, let hosting = hosting, let screen = targetScreen() else {
+            model.visibleMode = targetMode
+            model.contentOpacity = 1
+            return
+        }
+        let sameScreen = positionedDisplayID == screen.displayID
+        positionedDisplayID = screen.displayID
+        let inset = screen.safeAreaInsets.top
         let menuBarDepth = screen.frame.maxY - screen.visibleFrame.maxY
         if model.menuBarDepth != menuBarDepth { model.menuBarDepth = menuBarDepth }
-        if model.hasNotch != hasNotch { model.hasNotch = hasNotch }
+        if model.hasNotch != (inset > 0) { model.hasNotch = inset > 0 }
+        let depth = inset > 0 ? inset : 38
         if model.notchDepth != depth { model.notchDepth = depth }
-        let newSize = model.size
-        // hosting 高度立即就位、顶边对齐容器顶边；窗口动画期间保持钉顶
-        hosting.setFrameSize(NSSize(width: panel.contentView?.bounds.width ?? newSize.width,
-                                    height: newSize.height))
-        hosting.setFrameOrigin(NSPoint(x: 0,
-                                       y: (panel.contentView?.bounds.height ?? newSize.height) - newSize.height))
-        let frame = NSRect(x: screen.frame.midX - newSize.width / 2,
-                           y: screen.frame.maxY - newSize.height,
-                           width: newSize.width, height: newSize.height)
-        if animated {
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.5
-                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.34, 1.25, 0.64, 1)
-                panel.animator().setFrame(frame, display: true)
-            }
-        } else {
-            panel.setFrame(frame, display: true)
-        }
-    }
 
-    // 形态切换：内容立即就位（淡入淡出短过渡），窗口弹簧伸缩做主体动画
-    private func setMode(_ mode: IslandMode, animated: Bool = true) {
-        if animated {
-            withAnimation(.easeOut(duration: 0.15)) { model.mode = mode }
-        } else {
-            model.mode = mode
-        }
-        // 底部圆角跟随形态（窗口图层，平滑过渡）
-        if let layer = panel?.contentView?.layer {
+        let size = model.size
+        let destination = NSRect(x: screen.frame.midX - size.width / 2,
+                                 y: screen.frame.maxY - size.height,
+                                 width: size.width, height: size.height)
+        let finalRadius = model.bottomRadius
+        let start = panel.frame
+        let startRadius = drawnRadius
+        let startShoulder = drawnShoulder
+        let finalShoulder: CGFloat = model.hasNotch ? (targetMode == .pill ? 10 : 16) : 0
+        let startOpacity = model.contentOpacity
+        let changesContent = model.visibleMode != targetMode
+
+        let scale = screen.backingScaleFactor
+        let top = destination.maxY
+        func pixelAligned(_ value: CGFloat) -> CGFloat { (value * scale).rounded() / scale }
+        func draw(_ frame: NSRect, radius: CGFloat, shoulder: CGFloat) {
+            let left = pixelAligned(frame.minX)
+            let right = pixelAligned(frame.maxX)
+            let bottom = pixelAligned(frame.minY)
+            let aligned = NSRect(x: left, y: bottom, width: right - left, height: top - bottom)
+
             CATransaction.begin()
-            CATransaction.setAnimationDuration(animated ? 0.5 : 0)
-            layer.cornerRadius = model.bottomRadius
+            CATransaction.setDisableActions(true)
+            if panel.frame != aligned { panel.setFrame(aligned, display: false) }
+            // Use the committed window geometry so the mask and the backing store cannot round differently.
+            let bounds = panel.contentView?.bounds ?? NSRect(origin: .zero, size: aligned.size)
+            hosting.frame = bounds
+            self.drawnRadius = radius
+            self.drawnShoulder = shoulder
+            self.silhouetteMask.contentsScale = scale
+            self.silhouetteMask.frame = bounds
+            self.silhouetteMask.path = Self.silhouette(size: bounds.size, radius: radius,
+                                                       shoulder: shoulder, topBleed: 2 / scale)
             CATransaction.commit()
         }
+
+        guard animated, sameScreen, panel.isVisible,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+              start != destination || changesContent || startOpacity < 1 else {
+            model.visibleMode = targetMode
+            model.contentOpacity = 1
+            draw(destination, radius: finalRadius, shoulder: finalShoulder)
+            return
+        }
+
+        // One progress value drives the window, the cutout and the content handoff.
+        let started = ProcessInfo.processInfo.systemUptime
+        let duration = targetMode == .pill ? 0.24 : 0.32
+        let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] timer in
+            guard let self = self else { timer.invalidate(); return }
+            let progress = min(1, (ProcessInfo.processInfo.systemUptime - started) / duration)
+            let remaining = 1 - progress
+            let eased = CGFloat(1 - remaining * remaining * remaining)
+            let width = start.width + (destination.width - start.width) * eased
+            let height = start.height + (destination.height - start.height) * eased
+            draw(NSRect(x: destination.midX - width / 2, y: destination.maxY - height,
+                        width: width, height: height),
+                 radius: startRadius + (finalRadius - startRadius) * eased,
+                 shoulder: startShoulder + (finalShoulder - startShoulder) * eased)
+
+            if changesContent, progress < 0.28 {
+                self.model.contentOpacity = startOpacity * (1 - progress / 0.28)
+            } else {
+                if self.model.visibleMode != targetMode { self.model.visibleMode = targetMode }
+                let fade = changesContent ? min(1, (progress - 0.28) / 0.58) : progress
+                self.model.contentOpacity = (changesContent ? 0 : startOpacity) * (1 - fade) + fade
+            }
+
+            if progress == 1 {
+                timer.invalidate()
+                self.motionTimer = nil
+                if targetMode == .pill, !self.islandEnabled { panel.orderOut(nil) }
+            }
+        }
+        motionTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private static func silhouette(size: NSSize, radius: CGFloat, shoulder: CGFloat, topBleed: CGFloat) -> CGPath {
+        let width = size.width
+        let height = size.height
+        let side = min(shoulder, height / 3, width / 8)
+        let corner = min(radius, (width - 2 * side) / 2, height - side)
+        let path = CGMutablePath()
+        // Overscan only the straight top edge, keeping its antialiasing outside the window.
+        path.move(to: CGPoint(x: 0, y: height + topBleed))
+        path.addLine(to: CGPoint(x: width, y: height + topBleed))
+        path.addLine(to: CGPoint(x: width, y: height))
+        if side > 0 {
+            path.addCurve(to: CGPoint(x: width - side, y: height - side),
+                          control1: CGPoint(x: width - side * 0.75, y: height),
+                          control2: CGPoint(x: width - side, y: height - side * 0.45))
+        }
+        path.addLine(to: CGPoint(x: width - side, y: corner))
+        path.addQuadCurve(to: CGPoint(x: width - side - corner, y: 0),
+                          control: CGPoint(x: width - side, y: 0))
+        path.addLine(to: CGPoint(x: side + corner, y: 0))
+        path.addQuadCurve(to: CGPoint(x: side, y: corner), control: CGPoint(x: side, y: 0))
+        path.addLine(to: CGPoint(x: side, y: height - side))
+        if side > 0 {
+            path.addCurve(to: CGPoint(x: 0, y: height),
+                          control1: CGPoint(x: side, y: height - side * 0.45),
+                          control2: CGPoint(x: side * 0.75, y: height))
+        }
+        path.addLine(to: CGPoint(x: 0, y: height))
+        path.closeSubpath()
+        return path
+    }
+
+    private func setMode(_ mode: IslandMode, animated: Bool = true) {
+        model.mode = mode
         reposition(animated: animated)
     }
 
@@ -548,7 +689,7 @@ class NotchIslandController {
         model.onIgnored = nil
         model.reminderLevel = 0
         if !model.overdue { reminderDisplayID = nil }
-        setMode(.pill, animated: model.overdue || display != .pointer)
-        if !islandEnabled { panel?.close() }
+        setMode(.pill)
+        if !islandEnabled, motionTimer == nil { panel?.orderOut(nil) }
     }
 }
