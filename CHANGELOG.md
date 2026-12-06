@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.7.2 · 2026-12-06
+
+- 调整刘海弧线与收起状态，统一展开看板、护眼操作和其他提醒卡片的布局 / Refreshed the notch silhouette and collapsed view, and unified the dashboard, eye-break actions, and other reminder cards.
+- 同屏开合时同步更新外壳、圆角和内容，支持中途反向与 macOS「减少动态效果」 / Synchronized the outline, corners, and content during same-screen transitions, including mid-animation reversal and Reduce Motion.
+- 展开内容避开摄像头刘海，动画边缘按屏幕像素对齐以减少顶部闪白 / Kept expanded content below the camera notch and aligned animation edges to screen pixels to reduce top-edge flashes.
+
 ## v0.7.1 · 2026-12-05
 
 - 灵动岛看板与护眼提醒新增「现在休息」和「我刚休息过」。完成 20 秒倒计时或补记休息后，重新计算下次护眼提醒时间。喝水与站立提醒继续原来的计时。 / Start a 20-second eye break or log one you just took from the Island dashboard or reminder. Both restart the eye reminder interval and leave water and stand timers running.
