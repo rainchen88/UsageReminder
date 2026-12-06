@@ -97,7 +97,9 @@ struct IslandView: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .clipped()
+        .padding(.top, model.visibleMode == .pill ? 0 : model.notchDepth)
         .opacity(model.contentOpacity)
         .allowsHitTesting(model.visibleMode == model.mode)
     }
