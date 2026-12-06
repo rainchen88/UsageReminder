@@ -18,6 +18,8 @@ enum IslandMode {
 
 class IslandModel: ObservableObject {
     @Published var mode: IslandMode = .pill
+    @Published var visibleMode: IslandMode = .pill
+    @Published var contentOpacity = 1.0
     // 胶囊态
     @Published var pillIcon = "cup.and.saucer"
     @Published var pillText = ""
@@ -88,14 +90,16 @@ struct IslandView: View {
         // 这里只放内容，贴底部（刘海下沿以下），随窗口下边缘移动
         ZStack(alignment: .bottom) {
             Group {
-                switch model.mode {
-                case .pill:      pillContent.transition(.opacity)
-                case .dashboard: dashboardContent.transition(.opacity)
-                case .reminder:  reminderContent.transition(.opacity)
+                switch model.visibleMode {
+                case .pill:      pillContent
+                case .dashboard: dashboardContent
+                case .reminder:  reminderContent
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .opacity(model.contentOpacity)
+        .allowsHitTesting(model.visibleMode == model.mode)
     }
 
     // 胶囊：左耳图标 + 右耳分钟数（中间被物理刘海挡住，正好空着）
@@ -273,6 +277,8 @@ class NotchIslandController {
         reminderWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: work)
     }
+    private var motionTimer: Timer?
+    private var positionedDisplayID: CGDirectDisplayID?
     private var panel: NSPanel?
     private var hosting: IslandHostingView?
     private var collapseWork: DispatchWorkItem?    // 看板自动收起
@@ -376,50 +382,86 @@ class NotchIslandController {
         panel?.orderOut(nil)
     }
 
-    // 弹簧曲线伸缩：只由窗口动画驱动，内容钉在顶部、背景铺满，三态连贯
     private func reposition(animated: Bool) {
-        guard let panel = panel, let hosting = hosting, let screen = targetScreen() else { return }
-        let hasNotch = screen.safeAreaInsets.top > 0
-        let depth = hasNotch ? screen.safeAreaInsets.top : 38
-        // The menu bar can extend below the camera housing's safe area by a few pixels.
+        motionTimer?.invalidate()
+        motionTimer = nil
+        let targetMode = model.mode
+        guard let panel = panel, let hosting = hosting, let screen = targetScreen() else {
+            model.visibleMode = targetMode
+            model.contentOpacity = 1
+            return
+        }
+        let sameScreen = positionedDisplayID == screen.displayID
+        positionedDisplayID = screen.displayID
+        let inset = screen.safeAreaInsets.top
         let menuBarDepth = screen.frame.maxY - screen.visibleFrame.maxY
         if model.menuBarDepth != menuBarDepth { model.menuBarDepth = menuBarDepth }
-        if model.hasNotch != hasNotch { model.hasNotch = hasNotch }
+        if model.hasNotch != (inset > 0) { model.hasNotch = inset > 0 }
+        let depth = inset > 0 ? inset : 38
         if model.notchDepth != depth { model.notchDepth = depth }
-        let newSize = model.size
-        // hosting 高度立即就位、顶边对齐容器顶边；窗口动画期间保持钉顶
-        hosting.setFrameSize(NSSize(width: panel.contentView?.bounds.width ?? newSize.width,
-                                    height: newSize.height))
-        hosting.setFrameOrigin(NSPoint(x: 0,
-                                       y: (panel.contentView?.bounds.height ?? newSize.height) - newSize.height))
-        let frame = NSRect(x: screen.frame.midX - newSize.width / 2,
-                           y: screen.frame.maxY - newSize.height,
-                           width: newSize.width, height: newSize.height)
-        if animated {
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.5
-                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.34, 1.25, 0.64, 1)
-                panel.animator().setFrame(frame, display: true)
-            }
-        } else {
-            panel.setFrame(frame, display: true)
-        }
-    }
 
-    // 形态切换：内容立即就位（淡入淡出短过渡），窗口弹簧伸缩做主体动画
-    private func setMode(_ mode: IslandMode, animated: Bool = true) {
-        if animated {
-            withAnimation(.easeOut(duration: 0.15)) { model.mode = mode }
-        } else {
-            model.mode = mode
-        }
-        // 底部圆角跟随形态（窗口图层，平滑过渡）
-        if let layer = panel?.contentView?.layer {
+        let size = model.size
+        let destination = NSRect(x: screen.frame.midX - size.width / 2,
+                                 y: screen.frame.maxY - size.height,
+                                 width: size.width, height: size.height)
+        let finalRadius = model.bottomRadius
+        let start = panel.frame
+        let startRadius = panel.contentView?.layer?.cornerRadius ?? finalRadius
+        let startOpacity = model.contentOpacity
+        let changesContent = model.visibleMode != targetMode
+
+        func draw(_ frame: NSRect, radius: CGFloat) {
             CATransaction.begin()
-            CATransaction.setAnimationDuration(animated ? 0.5 : 0)
-            layer.cornerRadius = model.bottomRadius
+            CATransaction.setDisableActions(true)
+            panel.setFrame(frame, display: false)
+            hosting.frame = NSRect(origin: .zero, size: frame.size)
+            panel.contentView?.layer?.cornerRadius = radius
             CATransaction.commit()
         }
+
+        guard animated, sameScreen, panel.isVisible,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+              start != destination || changesContent || startOpacity < 1 else {
+            model.visibleMode = targetMode
+            model.contentOpacity = 1
+            draw(destination, radius: finalRadius)
+            return
+        }
+
+        // One progress value drives the window, the cutout and the content handoff.
+        let started = ProcessInfo.processInfo.systemUptime
+        let duration = targetMode == .pill ? 0.24 : 0.32
+        let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] timer in
+            guard let self = self else { timer.invalidate(); return }
+            let progress = min(1, (ProcessInfo.processInfo.systemUptime - started) / duration)
+            let remaining = 1 - progress
+            let eased = CGFloat(1 - remaining * remaining * remaining)
+            let width = start.width + (destination.width - start.width) * eased
+            let height = start.height + (destination.height - start.height) * eased
+            draw(NSRect(x: destination.midX - width / 2, y: destination.maxY - height,
+                        width: width, height: height),
+                 radius: startRadius + (finalRadius - startRadius) * eased)
+
+            if changesContent, progress < 0.28 {
+                self.model.contentOpacity = startOpacity * (1 - progress / 0.28)
+            } else {
+                if self.model.visibleMode != targetMode { self.model.visibleMode = targetMode }
+                let fade = changesContent ? min(1, (progress - 0.28) / 0.58) : progress
+                self.model.contentOpacity = (changesContent ? 0 : startOpacity) * (1 - fade) + fade
+            }
+
+            if progress == 1 {
+                timer.invalidate()
+                self.motionTimer = nil
+                if targetMode == .pill, !self.islandEnabled { panel.orderOut(nil) }
+            }
+        }
+        motionTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func setMode(_ mode: IslandMode, animated: Bool = true) {
+        model.mode = mode
         reposition(animated: animated)
     }
 
@@ -548,7 +590,7 @@ class NotchIslandController {
         model.onIgnored = nil
         model.reminderLevel = 0
         if !model.overdue { reminderDisplayID = nil }
-        setMode(.pill, animated: model.overdue || display != .pointer)
-        if !islandEnabled { panel?.close() }
+        setMode(.pill)
+        if !islandEnabled, motionTimer == nil { panel?.orderOut(nil) }
     }
 }
