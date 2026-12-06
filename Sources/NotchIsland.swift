@@ -455,15 +455,27 @@ class NotchIslandController {
         let startOpacity = model.contentOpacity
         let changesContent = model.visibleMode != targetMode
 
+        let scale = screen.backingScaleFactor
+        let top = destination.maxY
+        func pixelAligned(_ value: CGFloat) -> CGFloat { (value * scale).rounded() / scale }
         func draw(_ frame: NSRect, radius: CGFloat, shoulder: CGFloat) {
+            let left = pixelAligned(frame.minX)
+            let right = pixelAligned(frame.maxX)
+            let bottom = pixelAligned(frame.minY)
+            let aligned = NSRect(x: left, y: bottom, width: right - left, height: top - bottom)
+
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            panel.setFrame(frame, display: false)
-            hosting.frame = NSRect(origin: .zero, size: frame.size)
+            if panel.frame != aligned { panel.setFrame(aligned, display: false) }
+            // Use the committed window geometry so the mask and the backing store cannot round differently.
+            let bounds = panel.contentView?.bounds ?? NSRect(origin: .zero, size: aligned.size)
+            hosting.frame = bounds
             self.drawnRadius = radius
             self.drawnShoulder = shoulder
-            self.silhouetteMask.frame = hosting.frame
-            self.silhouetteMask.path = Self.silhouette(size: frame.size, radius: radius, shoulder: shoulder)
+            self.silhouetteMask.contentsScale = scale
+            self.silhouetteMask.frame = bounds
+            self.silhouetteMask.path = Self.silhouette(size: bounds.size, radius: radius,
+                                                       shoulder: shoulder, topBleed: 2 / scale)
             CATransaction.commit()
         }
 
@@ -509,13 +521,15 @@ class NotchIslandController {
         RunLoop.main.add(timer, forMode: .common)
     }
 
-    private static func silhouette(size: NSSize, radius: CGFloat, shoulder: CGFloat) -> CGPath {
+    private static func silhouette(size: NSSize, radius: CGFloat, shoulder: CGFloat, topBleed: CGFloat) -> CGPath {
         let width = size.width
         let height = size.height
         let side = min(shoulder, height / 3, width / 8)
         let corner = min(radius, (width - 2 * side) / 2, height - side)
         let path = CGMutablePath()
-        path.move(to: CGPoint(x: 0, y: height))
+        // Overscan only the straight top edge, keeping its antialiasing outside the window.
+        path.move(to: CGPoint(x: 0, y: height + topBleed))
+        path.addLine(to: CGPoint(x: width, y: height + topBleed))
         path.addLine(to: CGPoint(x: width, y: height))
         if side > 0 {
             path.addCurve(to: CGPoint(x: width - side, y: height - side),
@@ -533,6 +547,7 @@ class NotchIslandController {
                           control1: CGPoint(x: side, y: height - side * 0.45),
                           control2: CGPoint(x: side * 0.75, y: height))
         }
+        path.addLine(to: CGPoint(x: 0, y: height))
         path.closeSubpath()
         return path
     }
