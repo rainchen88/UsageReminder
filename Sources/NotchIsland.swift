@@ -115,7 +115,7 @@ struct IslandView: View {
                     .foregroundStyle(model.overdue ? Color.red : Color.white)
             }
         }
-        .padding(.horizontal, model.earPadding)
+        .padding(.horizontal, model.hasNotch ? max(16, model.earPadding) : model.earPadding)
         .frame(maxWidth: .infinity)
         .frame(height: model.pillHeight)
         .contentShape(Rectangle())
@@ -277,6 +277,9 @@ class NotchIslandController {
         reminderWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: work)
     }
+    private let silhouetteMask = CAShapeLayer()
+    private var drawnRadius: CGFloat = 13
+    private var drawnShoulder: CGFloat = 0
     private var motionTimer: Timer?
     private var positionedDisplayID: CGDirectDisplayID?
     private var panel: NSPanel?
@@ -315,14 +318,12 @@ class NotchIslandController {
                             backing: .buffered,
                             defer: false)
         // 关键：hosting 钉在容器【顶部】（minYMargin 弹性底边）。
-        // 黑色背景 + 底部圆角直接画在容器 CALayer 上——图层随窗口动画同步拉伸，
+        // 黑色背景通过形状遮罩裁出顶部肩线与底部圆角——图层随窗口动画同步拉伸，
         // 不走 SwiftUI 渲染管线，展开/收起期间顶部始终实心黑色，不闪不露底
         let container = NSView(frame: NSRect(origin: .zero, size: size))
         container.wantsLayer = true
         container.layer?.backgroundColor = NSColor.black.cgColor
-        container.layer?.cornerRadius = model.bottomRadius
-        container.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]  // 仅底部两角
-        container.layer?.masksToBounds = true
+        container.layer?.mask = silhouetteMask
         let hosting = IslandHostingView(rootView: IslandView(model: model))
         hosting.frame = NSRect(origin: .zero, size: size)
         hosting.autoresizingMask = [.width, .minYMargin]   // 宽度跟随，顶部钉住
@@ -406,16 +407,21 @@ class NotchIslandController {
                                  width: size.width, height: size.height)
         let finalRadius = model.bottomRadius
         let start = panel.frame
-        let startRadius = panel.contentView?.layer?.cornerRadius ?? finalRadius
+        let startRadius = drawnRadius
+        let startShoulder = drawnShoulder
+        let finalShoulder: CGFloat = model.hasNotch ? (targetMode == .pill ? 10 : 16) : 0
         let startOpacity = model.contentOpacity
         let changesContent = model.visibleMode != targetMode
 
-        func draw(_ frame: NSRect, radius: CGFloat) {
+        func draw(_ frame: NSRect, radius: CGFloat, shoulder: CGFloat) {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             panel.setFrame(frame, display: false)
             hosting.frame = NSRect(origin: .zero, size: frame.size)
-            panel.contentView?.layer?.cornerRadius = radius
+            self.drawnRadius = radius
+            self.drawnShoulder = shoulder
+            self.silhouetteMask.frame = hosting.frame
+            self.silhouetteMask.path = Self.silhouette(size: frame.size, radius: radius, shoulder: shoulder)
             CATransaction.commit()
         }
 
@@ -424,7 +430,7 @@ class NotchIslandController {
               start != destination || changesContent || startOpacity < 1 else {
             model.visibleMode = targetMode
             model.contentOpacity = 1
-            draw(destination, radius: finalRadius)
+            draw(destination, radius: finalRadius, shoulder: finalShoulder)
             return
         }
 
@@ -440,7 +446,8 @@ class NotchIslandController {
             let height = start.height + (destination.height - start.height) * eased
             draw(NSRect(x: destination.midX - width / 2, y: destination.maxY - height,
                         width: width, height: height),
-                 radius: startRadius + (finalRadius - startRadius) * eased)
+                 radius: startRadius + (finalRadius - startRadius) * eased,
+                 shoulder: startShoulder + (finalShoulder - startShoulder) * eased)
 
             if changesContent, progress < 0.28 {
                 self.model.contentOpacity = startOpacity * (1 - progress / 0.28)
@@ -458,6 +465,34 @@ class NotchIslandController {
         }
         motionTimer = timer
         RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private static func silhouette(size: NSSize, radius: CGFloat, shoulder: CGFloat) -> CGPath {
+        let width = size.width
+        let height = size.height
+        let side = min(shoulder, height / 3, width / 8)
+        let corner = min(radius, (width - 2 * side) / 2, height - side)
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: 0, y: height))
+        path.addLine(to: CGPoint(x: width, y: height))
+        if side > 0 {
+            path.addCurve(to: CGPoint(x: width - side, y: height - side),
+                          control1: CGPoint(x: width - side * 0.75, y: height),
+                          control2: CGPoint(x: width - side, y: height - side * 0.45))
+        }
+        path.addLine(to: CGPoint(x: width - side, y: corner))
+        path.addQuadCurve(to: CGPoint(x: width - side - corner, y: 0),
+                          control: CGPoint(x: width - side, y: 0))
+        path.addLine(to: CGPoint(x: side + corner, y: 0))
+        path.addQuadCurve(to: CGPoint(x: side, y: corner), control: CGPoint(x: side, y: 0))
+        path.addLine(to: CGPoint(x: side, y: height - side))
+        if side > 0 {
+            path.addCurve(to: CGPoint(x: 0, y: height),
+                          control1: CGPoint(x: side, y: height - side * 0.45),
+                          control2: CGPoint(x: side * 0.75, y: height))
+        }
+        path.closeSubpath()
+        return path
     }
 
     private func setMode(_ mode: IslandMode, animated: Bool = true) {
