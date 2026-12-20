@@ -2,14 +2,19 @@ import Cocoa
 import SwiftUI
 
 // MARK: - 控制台（右键灵动岛打开）
-// 独立黑色管理窗口：设置 + 外观 + 提醒预览 + 数据统计 四页合一。
+// 今日概览、工作节奏、趋势与偏好设置。
 // 左侧导航栏，右侧内容区；窗口位置自动记忆。
 
 enum ControlTab: Int, CaseIterable {
-    case general, appearance, reminder, stats, rhythm
+    case general, appearance, reminder, stats, rhythm, overview, goals, history, scenes, privacy
 
     var title: String {
         switch self {
+        case .overview: return L.t("今日概览", "Today")
+        case .goals: return L.t("健康目标", "Goals")
+        case .history: return L.t("时间轴", "Timeline")
+        case .scenes: return L.t("工作场景", "Scenes")
+        case .privacy: return L.t("数据与同步", "Data & sync")
         case .general:    return L.t("通用", "General")
         case .appearance: return L.t("外观", "Appearance")
         case .reminder:   return L.t("提醒", "Reminders")
@@ -17,8 +22,24 @@ enum ControlTab: Int, CaseIterable {
         case .stats:      return L.t("统计", "Stats")
         }
     }
+    var symbolColor: Color {
+        switch self {
+        case .overview: return .orange
+        case .history, .reminder: return .blue
+        case .stats, .goals: return .teal
+        case .rhythm: return .indigo
+        case .scenes: return .purple
+        case .general, .privacy: return .secondary
+        case .appearance: return .pink
+        }
+    }
     var icon: String {
         switch self {
+        case .overview: return "sun.max"
+        case .goals: return "circle.dotted"
+        case .history: return "clock"
+        case .scenes: return "square.stack.3d.up"
+        case .privacy: return "lock.shield"
         case .general:    return "gearshape"
         case .appearance: return "rectangle.expand.vertical"
         case .reminder:   return "bell.badge"
@@ -26,6 +47,12 @@ enum ControlTab: Int, CaseIterable {
         case .stats:      return "chart.bar"
         }
     }
+}
+
+struct UpcomingReminder: Hashable {
+    let title: String
+    let minutes: Int
+    var compact: String { "\(title)  \(minutes)m" }
 }
 
 class ControlCenterModel: ObservableObject {
@@ -39,7 +66,28 @@ class ControlCenterModel: ObservableObject {
     var command: (String) -> Void = { _ in }
     var isRefreshing = false   // 从配置同步值时不触发保存
 
-    @Published var tab: ControlTab = .general
+    @Published var tab: ControlTab = .overview
+    @Published var wellness = Wellness() { didSet { if !isRefreshing { saveWellness() } } }
+    @Published var history: [String:DayStats] = [:]
+    @Published var task = ""
+    @Published var running = ""
+    @Published var search = ""
+    @Published var selectedDate = Date()
+    @Published var next: [UpcomingReminder] = []
+    @Published var resource = ""
+    @Published var syncStatus = ""
+    @Published var remoteDays = [String:RemoteDay]()
+    @Published var currentStart: Date?
+    @Published var showSummary = false
+    var saveWellness: () -> Void = {}
+    var correct: (String,Int) -> Void = { _,_ in }
+    var key: (Date) -> String = { _ in "" }
+    var onExport: (Int,Int) -> Void = { _,_ in }
+    func period(_ count: Int, before: Int = 0) -> Report {
+        Report(days: (before..<(before + count)).compactMap { offset in
+            Calendar.current.date(byAdding: .day, value: -offset, to: Date()).flatMap { history[key($0)] }
+        })
+    }
 
     // 通用
     @Published var paused = false { didSet { changed() } }
@@ -89,32 +137,22 @@ class ControlCenterModel: ObservableObject {
     var onQuit: () -> Void = {}
 }
 
-// 胶囊选项行（单选）
-struct OptionPills: View {
+// 原生分段选择器
+struct SegmentedOptions: View {
     let title: String
     let options: [(label: String, value: Int)]
     @Binding var value: Int
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.system(size: 12))
-                .foregroundStyle(.white.opacity(0.55))
-            HStack(spacing: 6) {
-                ForEach(options, id: \.value) { opt in
-                    Button(action: { value = opt.value }) {
-                        Text(opt.label)
-                            .font(.system(size: 12, weight: value == opt.value ? .semibold : .regular))
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 5)
-                            .background(value == opt.value ? Color.white.opacity(0.22) : Color.white.opacity(0.07))
-                            .foregroundStyle(.white)
-                            .clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
+        Picker(title, selection: $value) {
+            ForEach(options, id: \.value) { option in
+                Text(option.label).tag(option.value)
+            }
+            if !options.contains(where: { $0.value == value }) {
+                Text("\(value)").tag(value)
             }
         }
+        .pickerStyle(.segmented)
     }
 }
 
@@ -151,17 +189,6 @@ private struct CustomMinutes: View {
     private func sync() { text = value > 0 ? String(value) : "" }
 }
 
-// 分区标题
-struct SectionTitle: View {
-    let text: String
-    var body: some View {
-        Text(text)
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(.white.opacity(0.45))
-            .textCase(nil)
-    }
-}
-
 struct ControlCenterView: View {
     @ObservedObject var model: ControlCenterModel
 
@@ -172,87 +199,112 @@ struct ControlCenterView: View {
     ]
 
     var body: some View {
-        HStack(spacing: 0) {
-            sidebar
-            Rectangle().fill(Color.white.opacity(0.1)).frame(width: 1)
+        NavigationSplitView {
+            sidebar.navigationSplitViewColumnWidth(min: 178, ideal: 208, max: 270)
+        } detail: {
             content
-        }
-        .background(Color(white: 0.07))
-    }
-
-    // MARK: 左侧导航
-
-    var sidebar: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Image(systemName: "figure.seated.side")
-                    .foregroundStyle(.teal)
-                Text(L.t("久坐提醒", "UsageReminder"))
-                    .font(.system(size: 13, weight: .bold))
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 14)
-            .padding(.top, 16)
-            .padding(.bottom, 12)
-
-            ForEach(ControlTab.allCases, id: \.rawValue) { t in
-                Button(action: {
-                    model.tab = t
-                    if t == .stats { model.onRefreshStats() }
-                }) {
-                    HStack(spacing: 8) {
-                        Image(systemName: t.icon)
-                            .frame(width: 16)
-                        Text(t.title)
-                            .font(.system(size: 13, weight: model.tab == t ? .semibold : .regular))
-                        Spacer()
+                .navigationTitle(model.tab.title)
+                .toolbar {
+                    ToolbarItemGroup(placement: .primaryAction) {
+                        if model.tab == .overview {
+                            Button { model.command("recap") } label: {
+                                Label(L.t("结束今天", "End day"), systemImage: "moon.stars")
+                            }.help(L.t("结束今天并查看总结", "End day and view summary"))
+                        }
+                        Button { model.onRefreshStats() } label: {
+                            Label(L.t("刷新", "Refresh"), systemImage: "arrow.clockwise")
+                        }.help(L.t("刷新统计", "Refresh stats"))
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(model.tab == t ? Color.white.opacity(0.14) : Color.clear)
-                    .foregroundStyle(.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .contentShape(Rectangle())   // 整行都可点击，不必精准点中文字
                 }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 8)
-            }
-            Spacer()
         }
-        .frame(width: 168)
-        .background(Color(white: 0.1))
+        .navigationSplitViewStyle(.balanced)
+        .onChange(of: model.tab) { _, _ in model.onRefreshStats() }
+        .sheet(isPresented: $model.showSummary) { summarySheet }
     }
 
-    // MARK: 右侧内容
-
-    var content: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                switch model.tab {
-                case .general:    generalPage
-                case .appearance: appearancePage
-                case .reminder:   reminderPage
-                case .stats:      statsPage
-                case .rhythm:     rhythmPage
+    private func links(_ tabs: [ControlTab], _ title: String) -> some View {
+        let results = tabs.filter { filteredTabs.contains($0) }
+        return Group {
+            if !results.isEmpty {
+                Section(title) {
+                    ForEach(results, id: \.self) { tab in
+                        Label {
+                            Text(tab.title)
+                        } icon: {
+                            Image(systemName: tab.icon).symbolVariant(.fill).foregroundStyle(tab.symbolColor)
+                        }.tag(tab)
+                    }
                 }
             }
-            .padding(20)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var sidebar: some View {
+        List(selection: Binding<ControlTab?>(
+            get: { model.tab },
+            set: { if let tab = $0 { model.tab = tab } }
+        )) {
+            links([.overview, .history, .stats], L.t("概览", "Overview"))
+            links([.goals, .rhythm, .scenes], L.t("计划", "Plan"))
+            links([.general, .appearance, .reminder, .privacy], L.t("设置", "Settings"))
+        }
+        .listStyle(.sidebar)
+        .searchable(text: $model.search, placement: .sidebar, prompt: L.t("搜索设置", "Search settings"))
+        .overlay {
+            if filteredTabs.isEmpty { Text(L.t("未找到相关设置", "No matches")).foregroundStyle(.secondary) }
+        }
+        .safeAreaInset(edge: .bottom, alignment: .leading) {
+            HStack(spacing: 7) {
+                Circle().fill(model.paused ? Color.secondary : .green).frame(width: 7, height: 7)
+                Text(model.paused ? L.t("已暂停", "Paused") : L.t("正在运行", "Running"))
+                    .font(.callout).foregroundStyle(.secondary)
+            }.padding(16)
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        if [.general, .appearance, .reminder, .rhythm, .scenes, .privacy].contains(model.tab) {
+            Form {
+                if !model.warning.isEmpty { Text(model.warning).foregroundStyle(.orange) }
+                switch model.tab {
+                case .appearance: themePage; appearancePage
+                case .reminder: reminderPage
+                case .rhythm: focusOptions; rhythmPage
+                case .scenes: scenesPage
+                case .privacy: dataPage
+                default: preferences; generalPage
+                }
+            }.formStyle(.grouped).toggleStyle(.switch).id(model.tab)
+        } else {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if !model.warning.isEmpty { Text(model.warning).foregroundStyle(.orange) }
+                    switch model.tab {
+                    case .overview: overview
+                    case .goals: goalsPage
+                    case .history: timelinePage
+                    case .stats: statsPage; Trends(model: model)
+                    case .general, .appearance, .reminder, .rhythm, .scenes, .privacy: EmptyView()
+                    }
+                }
+                .frame(maxWidth: 820, alignment: .leading)
+                .padding(.horizontal, 26).padding(.vertical, 20)
+                .frame(maxWidth: .infinity)
+            }.id(model.tab).toggleStyle(.switch)
+                .background(Color(nsColor: .windowBackgroundColor))
         }
     }
 
     // MARK: 通用
 
-    var generalPage: some View {
-        Group {
-            SectionTitle(text: L.t("开关", "Switches"))
+    @ViewBuilder var generalPage: some View {
+        Section(L.t("启动与显示", "Startup & display")) {
             Toggle(L.t("暂停提醒", "Pause reminders"), isOn: $model.paused)
             Toggle(L.t("开机自动启动", "Launch at login"), isOn: $model.launchAtLogin)
             Toggle(L.t("灵动岛常驻显示", "Always-on island"), isOn: $model.islandEnabled)
 
-            Divider().background(.white.opacity(0.15))
-
-            SectionTitle(text: L.t("智能行为", "Smart behavior"))
+        }
+        Section(L.t("智能行为", "Smart behavior")) {
             Toggle(L.t("提醒被忽略后逐渐加强", "Escalate ignored reminders"), isOn: $model.escalateReminders)
             Toggle(L.t("休息打卡鼓励", "Break celebration"), isOn: $model.breakPraiseEnabled)
             Toggle(L.t("全屏时自动免打扰（会议/视频）", "Auto quiet when fullscreen"), isOn: $model.fullscreenPause)
@@ -266,61 +318,47 @@ struct ControlCenterView: View {
                 Text(L.t("每用屏 20 分钟，提醒你看向约 6 米外 20 秒。",
                          "Every 20 minutes of screen time, look about 20 feet away for 20 seconds."))
                     .font(.caption)
-                    .foregroundStyle(.white.opacity(0.55))
+                    .foregroundStyle(.primary.opacity(0.55))
             }
 
-            Divider().background(.white.opacity(0.15))
-
-            SectionTitle(text: L.t("提醒阈值", "Thresholds"))
+        }
+        Section(L.t("提醒阈值", "Thresholds")) {
             Group {
-                OptionPills(title: L.t("喝水提醒（分钟）", "Water reminder (min)"),
+                SegmentedOptions(title: L.t("喝水提醒（分钟）", "Water reminder (min)"),
                             options: [(L.t("关", "Off"), 0), ("30", 30), ("45", 45), ("60", 60), ("90", 90)],
                             value: $model.waterMinutes)
                 CustomMinutes(value: $model.waterMinutes)
-                OptionPills(title: L.t("站立提醒（分钟）", "Stand reminder (min)"),
+                SegmentedOptions(title: L.t("站立提醒（分钟）", "Stand reminder (min)"),
                             options: [(L.t("关", "Off"), 0), ("20", 20), ("30", 30), ("45", 45), ("60", 60), ("75", 75), ("90", 90)],
                             value: $model.standMinutes)
                 CustomMinutes(value: $model.standMinutes)
-                OptionPills(title: L.t("重复提醒间隔（分钟）", "Repeat every (min)"),
+                SegmentedOptions(title: L.t("重复提醒间隔（分钟）", "Repeat every (min)"),
                             options: [("10", 10), ("15", 15), ("20", 20), ("30", 30)],
                             value: $model.repeatMinutes)
                 CustomMinutes(value: $model.repeatMinutes)
-                OptionPills(title: L.t("休息判定：无操作多久算休息（分钟）", "Break threshold (idle min)"),
+                SegmentedOptions(title: L.t("休息判定：无操作多久算休息（分钟）", "Break threshold (idle min)"),
                             options: [("3", 3), ("5", 5), ("8", 8), ("10", 10)],
                             value: $model.breakMinutes)
-                OptionPills(title: L.t("锁屏或睡眠多久算休息（分钟）", "Lock or sleep break threshold (min)"),
+                SegmentedOptions(title: L.t("锁屏或睡眠多久算休息（分钟）", "Lock or sleep break threshold (min)"),
                             options: [("1", 1), ("3", 3), ("5", 5), ("10", 10)],
                             value: $model.lockMinutes)
                 CustomMinutes(value: $model.lockMinutes)
             }
 
-            Divider().background(.white.opacity(0.15))
-
-            SectionTitle(text: L.t("免打扰时段（可多选）", "Quiet hours (multi-select)"))
-            HStack(spacing: 6) {
-                ForEach(quietPresets, id: \.start) { p in
-                    let on = model.quietPeriods.contains([p.start, p.end])
-                    Button(action: {
-                        if let idx = model.quietPeriods.firstIndex(of: [p.start, p.end]) {
-                            model.quietPeriods.remove(at: idx)
-                        } else {
-                            model.quietPeriods.append([p.start, p.end])
-                        }
-                    }) {
-                        Text(L.t(p.zh, p.en))
-                            .font(.system(size: 12, weight: on ? .semibold : .regular))
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 5)
-                            .background(on ? Color.white.opacity(0.22) : Color.white.opacity(0.07))
-                            .foregroundStyle(.white)
-                            .clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
+        }
+        Section(L.t("免打扰时段（可多选）", "Quiet hours (multi-select)")) {
+            ForEach(quietPresets, id: \.start) { p in
+                let pair = [p.start, p.end]
+                Toggle(L.t(p.zh, p.en), isOn: Binding(
+                    get: { model.quietPeriods.contains(pair) },
+                    set: { enabled in
+                        var periods = model.quietPeriods.filter { $0 != pair }
+                        if enabled { periods.append(pair) }
+                        model.quietPeriods = periods
+                    }))
             }
-
-            Divider().background(.white.opacity(0.15))
-
+        }
+        Section {
             HStack(spacing: 16) {
                 Button(L.t("导出数据…", "Export…")) { model.onExportData() }
                 Button(L.t("数据文件夹", "Data folder")) { model.onOpenDataFolder() }
@@ -328,99 +366,55 @@ struct ControlCenterView: View {
                 Button(L.t("退出", "Quit")) { model.onQuit() }
                     .foregroundStyle(.red.opacity(0.9))
             }
-            .font(.system(size: 12))
-            .foregroundStyle(.white.opacity(0.85))
-            .buttonStyle(.plain)
+
         }
-        .foregroundStyle(.white)
     }
 
     // MARK: 外观
 
     var appearancePage: some View {
-        Group {
-            SectionTitle(text: L.t("灵动岛尺寸（拖动实时预览）", "Island size (live preview)"))
-
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(L.t("胶囊宽度", "Capsule width"))
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.55))
-                    Spacer()
-                    Text("\(Int(model.islandWidth)) pt")
-                        .font(.system(size: 12, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.white)
-                }
-                Slider(value: $model.islandWidth, in: 240...560, step: 5)
+        let screen = model.capsuleScreen
+        let minimum = screen?.capsuleMinimum ?? 240
+        let custom = screen.map { model.wellness.screens[$0.preferenceID] != nil } ?? false
+        let scope = custom ? (screen?.localizedName ?? "") : L.t("全局", "Global")
+        return Section(L.t("灵动岛尺寸", "Island dimensions") + " · " + scope) {
+            dimension(L.t("胶囊宽度", "Capsule width"), model.capsuleWidth, minimum...max(minimum + 5, 560), step: 5)
+            if minimum > 240 {
+                Text(L.t("为避开摄像头，最小宽度为 \(Int(minimum)) pt。窄胶囊会自动减小内容边距。",
+                         "Minimum width is \(Int(minimum)) pt to clear the camera. Padding adapts to narrower widths."))
+                    .font(.caption).foregroundStyle(.secondary)
             }
-
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(L.t("展开看板高度", "Expanded height"))
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.55))
-                    Spacer()
-                    Text("\(Int(model.expandedHeight)) pt")
-                        .font(.system(size: 12, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.white)
-                }
-                Slider(value: $model.expandedHeight, in: 90...200, step: 2)
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(L.t("文字离左右边缘距离", "Edge padding"))
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.55))
-                    Spacer()
-                    Text("\(Int(model.pillPadding)) pt")
-                        .font(.system(size: 12, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.white)
-                }
-                Slider(value: $model.pillPadding, in: 8...100, step: 2)
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(L.t("刘海胶囊高度微调", "Notch capsule height adjustment"))
-                        .foregroundStyle(.white.opacity(0.55))
-                    Spacer()
-                    Text(model.pillHeightTrim == 0
-                         ? L.t("齐平", "Flush") : "−\(Int(model.pillHeightTrim)) pt")
-                        .monospacedDigit()
-                }
-                .font(.system(size: 12))
-                Slider(value: $model.pillHeightTrim, in: Config.pillHeightTrimRange, step: 1)
-                    .accessibilityLabel(L.t("缩短刘海胶囊的点数", "Notch capsule height reduction in points"))
-            }
-
+            dimension(L.t("展开看板高度", "Expanded height"), $model.expandedHeight, 90...200, step: 2)
+            dimension(L.t("内容边距", "Edge padding"), $model.pillPadding, 8...100, step: 2)
+            dimension(L.t("刘海高度微调", "Height reduction"), model.capsuleTrim, Config.pillHeightTrimRange, step: 1)
             HStack {
+                Text(L.t("高度微调为 0 时与菜单栏齐平。", "Set reduction to 0 to align with the menu bar."))
+                    .font(.callout).foregroundStyle(.secondary)
+                Spacer()
                 Button(L.t("恢复默认尺寸", "Reset size")) {
-                    model.islandWidth = 320
+                    model.capsuleWidth.wrappedValue = 320
                     model.expandedHeight = 122
                     model.pillPadding = 20
-                    model.pillHeightTrim = Config.defaultPillHeightTrim
+                    model.capsuleTrim.wrappedValue = Config.defaultPillHeightTrim
                 }
-                .buttonStyle(.plain)
-                .font(.system(size: 12))
-                .foregroundStyle(.white.opacity(0.85))
-                Spacer()
             }
+        }
+    }
 
-            Text(L.t("缩短高度可让刘海两侧的胶囊更薄。宽度越宽，两侧内容越宽松。",
-                     "Reduce the height for a slimmer capsule beside the notch. A wider capsule gives the side content more room."))
-                .font(.system(size: 11))
-                .foregroundStyle(.white.opacity(0.4))
-                .fixedSize(horizontal: false, vertical: true)
+    private func dimension(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>, step: Double) -> some View {
+        LabeledContent(title) {
+            Slider(value: Binding(get: { value.wrappedValue }, set: { value.wrappedValue = ($0 / step).rounded() * step }), in: range)
+                .frame(maxWidth: 250).accessibilityLabel(title)
+            Text("\(Int(value.wrappedValue)) pt").monospacedDigit().foregroundStyle(.secondary)
+                .frame(width: 58, alignment: .trailing)
         }
     }
 
     // MARK: 提醒（方式 + 文案 + 预览）
 
-    var reminderPage: some View {
-        Group {
-            SectionTitle(text: L.t("提醒方式", "Reminder style"))
-            OptionPills(title: "",
+    @ViewBuilder var reminderPage: some View {
+        Section(L.t("提醒方式", "Reminder style")) {
+            SegmentedOptions(title: L.t("样式", "Style"),
                         options: [(L.t("灵动岛", "Island"), 0), (L.t("强提醒", "Alert"), 1), (L.t("通知", "Banner"), 2)],
                         value: Binding(
                             get: { model.reminderStyle == .notch ? 0 : (model.reminderStyle == .strong ? 1 : 2) },
@@ -435,12 +429,11 @@ struct ControlCenterView: View {
             Text(L.t("适用于灵动岛和强提醒。通知由 macOS 放置。",
                      "Applies to Island and Alert. macOS places notification banners."))
                 .font(.caption)
-                .foregroundStyle(.white.opacity(0.55))
+                .foregroundStyle(.primary.opacity(0.55))
 
-            Divider().background(.white.opacity(0.15))
-
-            SectionTitle(text: L.t("自定义文案（留空用默认，正文支持 {分钟} 占位符）",
-                                   "Custom text (blank = default; {分钟} = minutes)"))
+        }
+        Section(L.t("自定义文案（留空用默认，正文支持 {分钟} 占位符）",
+                                   "Custom text (blank = default; {分钟} = minutes)")) {
             customTextEditor(kindTitle: L.t("喝水提醒", "Water"),
                              title: $model.waterTitle, message: $model.waterMessage,
                              defaultTitle: L.t("喝口水吧 💧", "Drink some water 💧"),
@@ -450,9 +443,8 @@ struct ControlCenterView: View {
                              defaultTitle: L.t("该起来活动了 🧍", "Time to stand up 🧍"),
                              defaultMessage: L.t("已连续使用 {分钟} 分钟。…", "Active for {分钟} minutes. …"))
 
-            Divider().background(.white.opacity(0.15))
-
-            SectionTitle(text: L.t("效果预览（点一下，真实弹一次）", "Preview (fires a real one)"))
+        }
+        Section(L.t("预览提醒", "Preview reminders")) {
             HStack(spacing: 8) {
                 previewButton("drop.fill", L.t("喝水", "Water"), "water")
                 previewButton("figure.stand", L.t("站立", "Stand"), "stand")
@@ -463,7 +455,6 @@ struct ControlCenterView: View {
                 previewButton("chart.bar.doc.horizontal", L.t("周报", "Weekly"), "weekly")
             }
         }
-        .foregroundStyle(.white)
     }
 
     func customTextEditor(kindTitle: String, title: Binding<String>, message: Binding<String>,
@@ -471,7 +462,7 @@ struct ControlCenterView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(kindTitle)
                 .font(.system(size: 12))
-                .foregroundStyle(.white.opacity(0.55))
+                .foregroundStyle(.primary.opacity(0.55))
             TextField(defaultTitle, text: title)
                 .textFieldStyle(.roundedBorder)
                 .font(.system(size: 12))
@@ -482,19 +473,8 @@ struct ControlCenterView: View {
     }
 
     func previewButton(_ icon: String, _ label: String, _ kind: String) -> some View {
-        Button(action: { model.onPreview(kind) }) {
-            HStack(spacing: 6) {
-                Image(systemName: icon)
-                Text(label)
-                    .font(.system(size: 12, weight: .medium))
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(Color.white.opacity(0.08))
-            .foregroundStyle(.white)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        }
-        .buttonStyle(.plain)
+        Button { model.onPreview(kind) } label: { Label(label, systemImage: icon) }
+            .buttonStyle(.bordered)
     }
 
     // MARK: 统计
@@ -504,15 +484,7 @@ struct ControlCenterView: View {
             reportCard
             StatsView(days: model.bars, today: model.todayStats,
                       currentContinuous: model.currentContinuous, weekTotal: model.weekTotal)
-            HStack {
-                Button(action: { model.onRefreshStats() }) {
-                    Label(L.t("刷新", "Refresh"), systemImage: "arrow.clockwise")
-                        .font(.system(size: 12))
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.white.opacity(0.85))
-                Spacer()
-            }
+                .panelStyle()
         }
     }
 }
@@ -538,42 +510,39 @@ class ControlCenterController {
 
         if window == nil {
             let view = ControlCenterView(model: model)
-            let hosting = NSHostingView(rootView: view)
-            let size = NSSize(width: 780, height: 560)
-            hosting.frame = NSRect(origin: .zero, size: size)
+            let hosting = NSHostingController(rootView: view)
+            let size = NSSize(width: 1000, height: 720)
+            hosting.view.frame = NSRect(origin: .zero, size: size)
             let win = NSWindow(contentRect: NSRect(origin: .zero, size: size),
-                               styleMask: [.titled, .closable, .miniaturizable],
+                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
                                backing: .buffered, defer: false)
-            win.contentView = hosting
-            win.title = L.t("久坐提醒 · 控制台", "UsageReminder · Control Center")
-            win.titlebarAppearsTransparent = true
-            win.backgroundColor = NSColor(white: 0.07, alpha: 1)
-            win.appearance = NSAppearance(named: .darkAqua)
+            win.contentViewController = hosting
+            win.title = model.tab.title
+            win.toolbarStyle = .unified
+            win.backgroundColor = .windowBackgroundColor
+            win.contentMinSize = NSSize(width: 860, height: 530)
+
             win.isReleasedWhenClosed = false
             win.setFrameAutosaveName("UsageReminderControlCenter")
             if !win.setFrameUsingName("UsageReminderControlCenter") { win.center() }
             self.window = win
         }
+        appearance()
         window?.makeKeyAndOrderFront(nil)
         window?.orderFrontRegardless()
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    func appearance() {
+        let style = model.wellness.appearance
+        window?.appearance = style == "system" ? nil : NSAppearance(named: style == "dark" ? .darkAqua : .aqua)
+    }
     func close() { window?.close() }
 }
 
 extension ControlCenterView {
-    var rhythmPage: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if model.onboarding {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(L.t("欢迎使用久坐提醒", "Welcome to UsageReminder")).font(.title2.bold())
-                    Text(L.t("计时已自动开始。左键查看今日数据，右键暂停或打开控制台。在「通用」调整提醒间隔、开启护眼。", "Tracking has started. Click the island for today's stats, right-click to pause or open Control Center. Adjust intervals and enable eye breaks in General."))
-                    Button(L.t("知道了", "Got it")) { model.onboarding = false }
-                }.padding().background(.teal.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
-            }
-            Label(L.t("安排一次专注，或随时开始休息", "Start a focus session or take a break"),
-                  systemImage: "timer").font(.headline)
+    @ViewBuilder var rhythmPage: some View {
+        Section(L.t("专注与休息", "Focus and breaks")) {
             Text(model.rhythmStatus).foregroundStyle(.secondary)
             HStack {
                 Button(L.t("开始专注", "Focus")) { model.command("focus") }
@@ -603,8 +572,8 @@ extension ControlCenterView {
                 Text(L.t("进度环", "Ring")).tag(CapsuleStyle.ring)
                 Text(L.t("数字", "Digits")).tag(CapsuleStyle.digits)
             }.pickerStyle(.segmented)
-            Divider()
-            Text(L.t("免打扰", "Quiet mode")).font(.headline)
+        }
+        Section(L.t("免打扰", "Quiet mode")) {
             Toggle(L.t("指定应用在前台时静音", "Silence when these apps are frontmost"), isOn: $model.rhythm.meeting)
             if model.rhythm.meeting {
                 TextField(L.t("应用标识，用逗号分隔", "Comma-separated bundle IDs"), text: $model.rhythm.apps)
@@ -613,12 +582,12 @@ extension ControlCenterView {
             Toggle(L.t("根据日历忙碌时间静音，在会间建议休息", "Silence during busy events and suggest breaks between them"), isOn: $model.rhythm.calendar)
             Toggle(L.t("以上免打扰或全屏免打扰时隐藏灵动岛", "Hide island during app, calendar or fullscreen quiet mode"), isOn: $model.rhythm.hide)
             Toggle(L.t("深夜关怀 · 22–07 点静音并降低提醒强度", "Quiet, gentle reminders from 10 pm to 7 am"), isOn: $model.rhythm.night)
-            Divider()
+        }
+        Section(L.t("快捷键与更新", "Shortcuts and updates")) {
             Toggle(L.t("全局快捷键 · ⌃⌥⌘ B 休息 / P 暂停或恢复 / S 统计", "Global ⌃⌥⌘ B rest / P pause or resume / S stats"), isOn: $model.rhythm.shortcuts)
             Toggle(L.t("自动检查 GitHub 更新", "Check GitHub for updates automatically"), isOn: $model.rhythm.updates)
             Button(L.t("检查更新…", "Check for updates…")) { model.command("update") }
-            if !model.warning.isEmpty { Text(model.warning).foregroundStyle(.orange) }
-        }.toggleStyle(.switch)
+        }
     }
 
     var reportCard: some View {
@@ -643,7 +612,6 @@ extension ControlCenterView {
             if report.eyes >= 5 { Label(L.t("护眼达人 · 完成 5 次", "Eye care · 5 breaks"), systemImage: "eye.fill").foregroundStyle(.teal) }
             Text(L.t("按时率仅统计有站立目标且已结束的时段，允许延后 5 分钟。", "Based on completed sessions with a stand target and a 5-minute grace period.")).font(.caption).foregroundStyle(.secondary)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14).background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+        .panelStyle()
     }
 }

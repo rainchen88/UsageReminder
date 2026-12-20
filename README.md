@@ -15,11 +15,21 @@ A lightweight macOS app that tracks keyboard and mouse activity, shows how long 
 
 Core tracking works offline without an account or extra permissions. Settings and stats stay local. Calendar and automatic update checks are opt-in.
 
+## Today · 0.9.0 Beta 4
+
+Download the [prerelease](https://github.com/rainchen88/UsageReminder/releases/tag/v0.9.0-beta.4) manually. Adjust capsule width per display. Overdue stand reminders pulse once, then keep the red warning and elapsed minutes visible.
+
+Track movement, eye breaks and hydration. Log a cup or start focus from Today. Hover previews, grouped reminders and app scenes are optional. Export a summary without task names from Stats. Screenshots use sample data.
+
+[Usage and build variants](docs/Wellness.md) · The ad-hoc beta excludes iCloud and desktop widgets. Provisioned builds can sync goals, intervals and daily totals on request. Task names stay local.
+
+<p><img src="docs/images/today-light.png" width="49%" alt="Today · Light"> <img src="docs/images/today-dark.png" width="49%" alt="Today · Dark"></p>
+
 ## ✨ Features
 
 - **Real activity tracking** — reads the system's HID idle time; sleep and lock screen are handled automatically
 - **Always-on Dynamic Island** — a capsule at the top of the screen shows your current session. On a MacBook with a notch, the collapsed capsule aligns with the bottom of the menu bar by default. Use **Appearance → Notch capsule height adjustment** to shorten it.
-- **Everything lives in the island** — left-click expands a mini dashboard (session, today, next reminder countdown); right-click opens quick actions and Control Center. No menu-bar icon at all
+- **Everything lives in the island** — left-click expands a mini dashboard (session, today, next reminder countdown); right-click opens quick actions and Control Center. Optional menu-bar icon
 - **Reminders expand from the island** — water/stand alerts spring out of the capsule with a close button; modal alert and banner styles also available
 - **Multi-display reminders** — in **Reminders → Reminder display**, choose **Prefer notch display** (default), **Primary display**, or **Display under pointer**. The setting applies to Island and Alert. macOS places notification banners.
 - **Custom reminder intervals** — enter your own minutes in **General**. Defaults are 45 minutes for water, 60 for standing, and 15 between repeat reminders. The idle break threshold is 5 minutes by default.
@@ -34,7 +44,7 @@ Core tracking works offline without an account or extra permissions. Settings an
 - **Launch at login** — one click in the menu
 - **Universal binary** — Apple Silicon & Intel
 
-## Rhythm (0.8 beta)
+## Rhythm
 
 Right-click to take a standing break, pause for 15, 30 or 60 minutes, or resume. Open **Control Center → Rhythm** for settings. Reopen the app to reach Control Center when the island is hidden.
 
@@ -44,7 +54,7 @@ Right-click to take a standing break, pause for 15, 30 or 60 minutes, or resume.
 - Silence selected foreground apps and optionally hide the island during meetings or fullscreen quiet mode. This does not detect calls or screen sharing directly. Calendar integration requests full event access to use busy intervals locally for quiet mode and break suggestions. Event contents are never saved or changed.
 - Enable quiet reminders from 10 pm to 7 am. Choose standard, minimal, ring or digits. Optional global shortcuts use Control–Option–Command with B for a break, P to pause/resume or S for stats.
 - See seven-day eye and focus counts, on-time streaks and frequently missed hours. The score is the percentage of completed sessions within five minutes of the standing target at completion. Legacy sessions without a target are excluded.
-- Manual or automatic Sparkle checks contact GitHub for the feed and signed downloads. No usage data or calendar contents are uploaded. The beta feed is pending publication.
+- Manual or automatic Sparkle checks contact GitHub for the feed and signed downloads. The updater never sends usage data or calendar contents. The beta feed is pending publication.
 
 ## 20-20-20 eye breaks
 

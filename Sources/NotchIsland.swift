@@ -32,6 +32,12 @@ class IslandModel: ObservableObject {
     @Published var line3 = ""
 
     @Published var style = CapsuleStyle.standard
+    @Published var preview = false
+    @Published var next = [String]()
+    @Published var accent = Color.white
+    var sound = "system"
+    var onHoverPill: (Bool) -> Void = { _ in }
+    var action: (String) -> Void = { _ in }
     @Published var progress = 0.0
     var silent = false
     var pendingKind: String?
@@ -62,6 +68,7 @@ class IslandModel: ObservableObject {
     // 可调外观（设置里拉动条实时预览）
     @Published var pillWidth: CGFloat = 320        // 胶囊宽度
     @Published var expandedHeight: CGFloat = 122   // 展开看板内容高度
+    @Published var labelWidth: CGFloat = 58
     @Published var earPadding: CGFloat = 20        // 耳朵内容离左右边缘距离
 
     var pillHeight: CGFloat {
@@ -73,10 +80,10 @@ class IslandModel: ObservableObject {
     var size: NSSize {
         switch mode {
         case .pill:      return NSSize(width: pillWidth, height: pillHeight)
-        case .dashboard: return NSSize(width: pillWidth + 60, height: notchDepth + dashboardHeight)
+        case .dashboard: return NSSize(width: max(320, pillWidth) + 60, height: notchDepth + dashboardHeight)
         case .reminder:
-            if isEyeCard { return NSSize(width: pillWidth + 60, height: notchDepth + eyeCardHeight) }
-            return NSSize(width: pillWidth + 60, height: notchDepth + reminderHeight)
+            if isEyeCard { return NSSize(width: max(320, pillWidth) + 60, height: notchDepth + eyeCardHeight) }
+            return NSSize(width: max(320, pillWidth) + 60, height: notchDepth + reminderHeight)
         }
     }
     var reminderHeight: CGFloat {
@@ -85,7 +92,7 @@ class IslandModel: ObservableObject {
     }
     var isEyeCard: Bool { eyeAction != nil || eyeCountdownEnd != nil }
     var eyeCardHeight: CGFloat { max(154, expandedHeight + 32) }
-    var dashboardHeight: CGFloat { eyeActionsEnabled ? eyeCardHeight : expandedHeight }
+    var dashboardHeight: CGFloat { preview ? 54 : max(eyeActionsEnabled ? 234 : 184,expandedHeight) }
     var bottomRadius: CGFloat { mode == .pill ? 13 : 20 }
 }
 
@@ -116,6 +123,7 @@ struct IslandView: View {
         .padding(.top, model.visibleMode == .pill ? 0 : model.notchDepth)
         .opacity(model.contentOpacity)
         .allowsHitTesting(model.visibleMode == model.mode)
+        .onHover { model.onHoverPill($0) }
     }
 
     // 胶囊：左耳图标 + 右耳分钟数（中间被物理刘海挡住，正好空着）
@@ -134,22 +142,28 @@ struct IslandView: View {
                             .rotationEffect(.degrees(-90))
                     }
                 }
-                .symbolEffect(.pulse, options: .repeating, isActive: model.overdue && !reduceMotion)
+                .shadow(color:model.pillTint == .orange ? .orange.opacity(0.6) : .clear,radius:5)
+                // 超时靠红色图标和分钟数持续提示，避免常驻胶囊逐帧重绘。
+                .symbolEffect(.pulse, options: .nonRepeating, isActive: model.overdue && !reduceMotion)
                 .accessibilityHidden(true)
             }
             Spacer(minLength: 0)
             if !model.pillText.isEmpty && (model.style != .minimal || model.overdue) {
                 Text(model.pillText.trimmingCharacters(in: .whitespaces))
                     .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(model.overdue ? Color.red : Color.white)
-                    .padding(.horizontal, 6)
+                    .contentTransition(.numericText())
+                    .animation(reduceMotion ? nil : .smooth(duration:0.25),value:model.pillText)
+                    .foregroundStyle(model.overdue ? Color.red : model.accent)
+                    .minimumScaleFactor(0.65)
+                    .padding(.horizontal, model.labelWidth < 48 ? 2 : 6)
+                    .frame(maxWidth: min(58, model.labelWidth))
                     .frame(height: min(24, model.pillHeight - 4))
                     .background(model.overdue ? Color.red.opacity(0.16) : Color.white.opacity(0.10),
                                 in: Capsule())
                     .lineLimit(1)
             }
         }
-        .padding(.horizontal, model.hasNotch ? max(16, model.earPadding) : model.earPadding)
+        .padding(.horizontal, model.earPadding)
         .frame(maxWidth: .infinity)
         .frame(height: model.pillHeight)
         .contentShape(Rectangle())
@@ -162,7 +176,15 @@ struct IslandView: View {
     }
 
     // 看板：连续时长 / 今日累计 / 下次提醒
-    var dashboardContent: some View {
+    @ViewBuilder var dashboardContent: some View {
+        if model.preview {
+            Text(model.next.isEmpty ? model.line3 : model.next.joined(separator:"  ·  "))
+                .foregroundStyle(.white).font(.system(size:12,weight:.medium)).lineLimit(1).minimumScaleFactor(0.75)
+                .frame(maxWidth:.infinity).frame(height:54).padding(.horizontal,22)
+                .contentShape(Rectangle()).onTapGesture { model.onTapPill() }
+        } else { dashboardDetails }
+    }
+    var dashboardDetails: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
                 cardHeader(icon: model.bigIcon, dismissible: false)
@@ -170,6 +192,7 @@ struct IslandView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.62))
                 Text(model.line3)
+                    .lineLimit(1).minimumScaleFactor(0.72)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(model.overdue ? Color.red : Color.white.opacity(0.84))
             }
@@ -177,6 +200,12 @@ struct IslandView: View {
             .contentShape(Rectangle())
             .onTapGesture { model.onTapPill() }
 
+            ProgressView(value:model.progress).tint(model.overdue ? .red : .mint).padding(.vertical,8)
+            HStack(spacing:6) {
+                eyeBreakButton(L.t("喝一杯","Drink"),primary:false) { model.action("cup") }
+                eyeBreakButton(L.t("站立","Stand"),primary:false) { model.action("rest") }
+                eyeBreakButton(L.t("专注","Focus"),primary:false) { model.action("focus") }
+            }
             if model.eyeActionsEnabled {
                 Spacer(minLength: 8)
                 eyeBreakButtons(start: model.onStartEyeBreak, mark: model.onMarkEyeBreak)
@@ -250,6 +279,7 @@ struct IslandView: View {
     private func cardHeader(icon: String, dismissible: Bool) -> some View {
         HStack(spacing: 8) {
             Image(systemName: icon)
+                .symbolEffect(.bounce, value: reduceMotion ? "" : model.line1)
                 .font(.system(size: 15, weight: .semibold))
                 .frame(width: 22)
                 .accessibilityHidden(true)
@@ -365,7 +395,7 @@ class NotchIslandController {
         reminderWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self = self, self.isEyeCountdownRunning else { return }
-            if !self.model.silent { NSSound.beep() }
+            if !self.model.silent { playChime(self.model.sound) }
             self.collapseFromReminder(ack: true)
             onCompleted?()
             if !self.model.silent {
@@ -387,6 +417,7 @@ class NotchIslandController {
     private(set) var islandEnabled = true          // 胶囊是否常驻（提醒不受此开关影响）
 
     init() {
+        model.onHoverPill = { [weak self] in self?.hover($0) }
         model.onTapPill = { [weak self] in self?.toggleDashboard() }
         model.onDismissReminder = { [weak self] in self?.dismissReminder() }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
@@ -498,6 +529,15 @@ class NotchIslandController {
         let depth = inset > 0 ? inset : 38
         if model.notchDepth != depth { model.notchDepth = depth }
 
+        let style = screenStyles[screen.preferenceID]
+        let selected = style?.theme ?? theme
+        model.accent = selected.tint
+        model.pillHeightTrim = style?.trim ?? defaultTrim
+        let layout = CapsuleLayout(cutout:screen.capsuleCutout, requestedWidth:style?.width ?? defaultWidth,
+                                   requestedPadding:preferredPadding)
+        model.pillWidth = layout.width
+        model.earPadding = layout.padding
+        model.labelWidth = layout.labelWidth
         let size = model.size
         let destination = NSRect(x: screen.frame.midX - size.width / 2,
                                  y: screen.frame.maxY - size.height,
@@ -608,6 +648,7 @@ class NotchIslandController {
     }
 
     private func setMode(_ mode: IslandMode, animated: Bool = true) {
+        if mode != .dashboard { model.preview = false; hoverJob?.cancel() }
         model.mode = mode
         reposition(animated: animated)
     }
@@ -616,13 +657,13 @@ class NotchIslandController {
 
     // 外观实时预览：滑条拖动时立即改变尺寸（弹簧动画过渡）
     func applyAppearance(width: CGFloat, expandedHeight: CGFloat, earPadding: CGFloat, pillHeightTrim: CGFloat) {
+        defaultWidth = width
+        defaultTrim = pillHeightTrim
         let sizeChanged = width != model.pillWidth || expandedHeight != model.expandedHeight
             || pillHeightTrim != model.pillHeightTrim
-        model.pillHeightTrim = pillHeightTrim
-        model.pillWidth = width
+        preferredPadding = earPadding
         model.expandedHeight = expandedHeight
-        model.earPadding = earPadding
-        if sizeChanged, panel != nil { reposition(animated: true) }
+        if panel != nil { reposition(animated:sizeChanged) }
     }
 
     func update(icon: String, text: String, tint: Color,
@@ -640,7 +681,38 @@ class NotchIslandController {
 
     // MARK: 看板展开 / 收起
 
+    private var hoverJob: DispatchWorkItem?
+    var hoverEnabled = false { didSet { if !hoverEnabled && model.preview { setMode(.pill) } } }
+    var screenStyles = [String:ScreenStyle]()
+    var theme = IslandTheme.classic
+    private var preferredPadding: CGFloat = 20
+    private var defaultWidth: CGFloat = 320
+    private var defaultTrim: CGFloat = 0
+    func refreshStyle() { if panel != nil { reposition(animated:false) } }
+    private func hover(_ inside: Bool) {
+        hoverJob?.cancel()
+        guard hoverEnabled && !suspended else { return }
+        let job = DispatchWorkItem { [weak self] in
+            guard let self, self.hoverEnabled, !self.suspended else { return }
+            if inside && self.model.mode == .pill {
+                self.model.preview = true
+                self.setMode(.dashboard)
+            } else if !inside && self.model.preview && self.model.mode == .dashboard {
+                self.setMode(.pill)
+            }
+        }
+        hoverJob = job
+        DispatchQueue.main.asyncAfter(deadline:.now() + (inside ? 0.28 : 0.45),execute:job)
+    }
+
     func toggleDashboard() {
+        hoverJob?.cancel()
+        if model.preview && model.mode == .dashboard {
+            model.preview = false
+            reposition(animated:true)
+            scheduleCollapse()
+            return
+        }
         switch model.mode {
         case .pill:
             setMode(.dashboard)

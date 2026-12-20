@@ -60,7 +60,7 @@ struct WeekSummary {
     let days: [DayStats]
     var eyes: Int { days.reduce(0) { $0 + ($1.eyes ?? 0) } }
     var focus: Int { days.reduce(0) { $0 + ($1.focus ?? 0) } }
-    var sessions: [Session] { days.flatMap(\.sessions).filter { ($0.targetMinutes ?? 0) > 0 } }
+    var sessions: [Session] { days.flatMap(\.sessions).filter { ($0.targetMinutes ?? 0) > 0 && $0.mistake != true } }
     var timely: Int? {
         let sample = sessions
         guard !sample.isEmpty else { return nil }

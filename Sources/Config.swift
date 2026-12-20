@@ -4,7 +4,9 @@ import Foundation
 
 enum L {
     // 语言判定：优先 AppleLanguages（支持 -AppleLanguages 启动参数覆盖），回退系统首选语言
-    static let isZh: Bool = {
+    static var language = "system"
+    static var isZh: Bool { language == "system" ? systemChinese : language == "zh" }
+    static let systemChinese: Bool = {
         let langs = UserDefaults.standard.stringArray(forKey: "AppleLanguages") ?? Locale.preferredLanguages
         guard let first = langs.first else {
             return Locale.current.language.languageCode?.identifier == "zh"
@@ -53,12 +55,13 @@ struct Config: Codable {
     var standTitle: String = ""
     var standMessage: String = ""
 
+    var wellness = Wellness()
     var rhythm = RhythmSettings()
     init() {}
 
     // 向后兼容：旧字段 gentleMode / quietHoursStart/End 自动迁移，缺失字段用默认值
     enum CodingKeys: String, CodingKey {
-        case rhythm
+        case wellness, rhythm
         case waterReminderMinutes, standReminderMinutes, breakResetMinutes
         case lockResetMinutes, reminderDisplay
         case repeatReminderMinutes, quietPeriods, reminderStyle, islandEnabled, paused
@@ -70,6 +73,7 @@ struct Config: Codable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        wellness = (try? c.decode(Wellness.self, forKey: .wellness)) ?? Wellness()
         rhythm = (try? c.decode(RhythmSettings.self, forKey: .rhythm)) ?? RhythmSettings()
         waterReminderMinutes = try c.decodeIfPresent(Int.self, forKey: .waterReminderMinutes) ?? 45
         standReminderMinutes = try c.decodeIfPresent(Int.self, forKey: .standReminderMinutes) ?? 60
@@ -111,6 +115,7 @@ struct Config: Codable {
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(wellness, forKey: .wellness)
         try c.encode(rhythm, forKey: .rhythm)
         try c.encode(waterReminderMinutes, forKey: .waterReminderMinutes)
         try c.encode(standReminderMinutes, forKey: .standReminderMinutes)
@@ -143,6 +148,7 @@ struct Config: Codable {
 struct Session: Codable {
     var start: TimeInterval
     var end: TimeInterval
+    var mistake: Bool?
     var targetMinutes: Int? = nil
     var seconds: TimeInterval
 }
@@ -152,6 +158,9 @@ struct DayStats: Codable {
     var sessions: [Session] = []
     var waterReminders: Int = 0
     var standReminders: Int = 0
+    var drinks: [Drink]?
+    var work: [FocusRecord]?
+    var goals: Goals?
     var eyes: Int?
     var focus: Int?
     var breaks: Int = 0
@@ -160,6 +169,7 @@ struct DayStats: Codable {
 
 struct StatsStore: Codable {
     var days: [String: DayStats] = [:]
+    var lastRecap: String?
     var lastWeeklyReportWeek: String?   // 上次已弹出周报的周（避免重复弹）
     var ongoingSessionStart: TimeInterval?  // 进行中会话的起点（重启/更新后接着算）
     var lastActiveAt: TimeInterval?         // 最后一次检测到活跃的时间（崩溃/退出后收尾用）
