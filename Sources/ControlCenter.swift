@@ -6,13 +6,14 @@ import SwiftUI
 // 左侧导航栏，右侧内容区；窗口位置自动记忆。
 
 enum ControlTab: Int, CaseIterable {
-    case general, appearance, reminder, stats
+    case general, appearance, reminder, stats, rhythm
 
     var title: String {
         switch self {
         case .general:    return L.t("通用", "General")
         case .appearance: return L.t("外观", "Appearance")
         case .reminder:   return L.t("提醒", "Reminders")
+        case .rhythm:     return L.t("工作节奏", "Rhythm")
         case .stats:      return L.t("统计", "Stats")
         }
     }
@@ -21,12 +22,21 @@ enum ControlTab: Int, CaseIterable {
         case .general:    return "gearshape"
         case .appearance: return "rectangle.expand.vertical"
         case .reminder:   return "bell.badge"
+        case .rhythm:     return "timer"
         case .stats:      return "chart.bar"
         }
     }
 }
 
 class ControlCenterModel: ObservableObject {
+    @Published var rhythm = RhythmSettings() { didSet { if !isRefreshing { saveRhythm() } } }
+    @Published var onboarding = false
+    @Published var rhythmStatus = ""
+    @Published var warning = ""
+    @Published var report = WeekSummary(days: [])
+    @Published var previous = WeekSummary(days: [])
+    var saveRhythm: () -> Void = {}
+    var command: (String) -> Void = { _ in }
     var isRefreshing = false   // 从配置同步值时不触发保存
 
     @Published var tab: ControlTab = .general
@@ -223,6 +233,7 @@ struct ControlCenterView: View {
                 case .appearance: appearancePage
                 case .reminder:   reminderPage
                 case .stats:      statsPage
+                case .rhythm:     rhythmPage
                 }
             }
             .padding(20)
@@ -490,6 +501,7 @@ struct ControlCenterView: View {
 
     var statsPage: some View {
         VStack(alignment: .leading, spacing: 12) {
+            reportCard
             StatsView(days: model.bars, today: model.todayStats,
                       currentContinuous: model.currentContinuous, weekTotal: model.weekTotal)
             HStack {
@@ -548,4 +560,90 @@ class ControlCenterController {
     }
 
     func close() { window?.close() }
+}
+
+extension ControlCenterView {
+    var rhythmPage: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if model.onboarding {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(L.t("欢迎使用久坐提醒", "Welcome to UsageReminder")).font(.title2.bold())
+                    Text(L.t("计时已自动开始。左键查看今日数据，右键暂停或打开控制台。在「通用」调整提醒间隔、开启护眼。", "Tracking has started. Click the island for today's stats, right-click to pause or open Control Center. Adjust intervals and enable eye breaks in General."))
+                    Button(L.t("知道了", "Got it")) { model.onboarding = false }
+                }.padding().background(.teal.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+            }
+            Label(L.t("安排一次专注，或随时开始休息", "Start a focus session or take a break"),
+                  systemImage: "timer").font(.headline)
+            Text(model.rhythmStatus).foregroundStyle(.secondary)
+            HStack {
+                Button(L.t("开始专注", "Focus")) { model.command("focus") }
+                Button(L.t("站立休息", "Stand break")) { model.command("rest") }
+                Button(L.t("结束计时", "Cancel timer")) { model.command("stop") }
+            }
+            Stepper(L.t("专注 \(model.rhythm.focusMinutes) 分钟", "Focus · \(model.rhythm.focusMinutes) min"),
+                    value: $model.rhythm.focusMinutes, in: 5...120, step: 5)
+            Stepper(L.t("站立休息 \(model.rhythm.restMinutes) 分钟", "Stand break · \(model.rhythm.restMinutes) min"),
+                    value: $model.rhythm.restMinutes, in: 1...15)
+            HStack {
+                Text(L.t("专注 / 休息预设", "Focus / break presets"))
+                ForEach([15, 25, 50], id: \.self) { minutes in
+                    let rest = minutes == 50 ? 10 : (minutes == 25 ? 5 : 2)
+                    Button("\(minutes) + \(rest) min") {
+                        var settings = model.rhythm
+                        settings.focusMinutes = minutes
+                        settings.restMinutes = rest
+                        model.rhythm = settings
+                    }
+                }
+            }
+            Toggle(L.t("护眼开启时，将无操作 20 秒视为眼睛休息", "With eye reminders on, count 20 s of inactivity as an eye break"), isOn: $model.rhythm.smartEyes)
+            Picker(L.t("灵动岛", "Island"), selection: $model.rhythm.style) {
+                Text(L.t("标准", "Standard")).tag(CapsuleStyle.standard)
+                Text(L.t("极简", "Minimal")).tag(CapsuleStyle.minimal)
+                Text(L.t("进度环", "Ring")).tag(CapsuleStyle.ring)
+                Text(L.t("数字", "Digits")).tag(CapsuleStyle.digits)
+            }.pickerStyle(.segmented)
+            Divider()
+            Text(L.t("免打扰", "Quiet mode")).font(.headline)
+            Toggle(L.t("指定应用在前台时静音", "Silence when these apps are frontmost"), isOn: $model.rhythm.meeting)
+            if model.rhythm.meeting {
+                TextField(L.t("应用标识，用逗号分隔", "Comma-separated bundle IDs"), text: $model.rhythm.apps)
+                Button(L.t("添加应用…", "Add application…")) { model.command("add") }
+            }
+            Toggle(L.t("根据日历忙碌时间静音，在会间建议休息", "Silence during busy events and suggest breaks between them"), isOn: $model.rhythm.calendar)
+            Toggle(L.t("以上免打扰或全屏免打扰时隐藏灵动岛", "Hide island during app, calendar or fullscreen quiet mode"), isOn: $model.rhythm.hide)
+            Toggle(L.t("深夜关怀 · 22–07 点静音并降低提醒强度", "Quiet, gentle reminders from 10 pm to 7 am"), isOn: $model.rhythm.night)
+            Divider()
+            Toggle(L.t("全局快捷键 · ⌃⌥⌘ B 休息 / P 暂停或恢复 / S 统计", "Global ⌃⌥⌘ B rest / P pause or resume / S stats"), isOn: $model.rhythm.shortcuts)
+            Toggle(L.t("自动检查 GitHub 更新", "Check GitHub for updates automatically"), isOn: $model.rhythm.updates)
+            Button(L.t("检查更新…", "Check for updates…")) { model.command("update") }
+            if !model.warning.isEmpty { Text(model.warning).foregroundStyle(.orange) }
+        }.toggleStyle(.switch)
+    }
+
+    var reportCard: some View {
+        let report = model.report
+        return VStack(alignment: .leading, spacing: 8) {
+            Label(L.t("最近 7 天", "Last 7 days"), systemImage: "chart.line.uptrend.xyaxis").font(.headline)
+            if let score = report.timely {
+                ProgressView(value: Double(score), total: 100) {
+                    Text(L.t("休息按时分 · \(score) / 100", "On-time score · \(score) / 100"))
+                }.tint(.teal)
+            }
+            Text(report.detail).monospacedDigit()
+            if let rate = report.timely, let old = model.previous.timely {
+                Text(L.t("比前 7 天变化 \(rate - old) 个百分点", "Change vs previous week: \(rate - old) percentage points"))
+            }
+            if let hour = report.peak {
+                Text(L.t("最常错过站立休息的时段：\(hour) 点", "Most missed stand breaks around \(hour):00"))
+            }
+            if report.streak > 0 {
+                Label(L.t("最佳连续按时休息 \(report.streak) 次", "Best on-time streak · \(report.streak)"), systemImage: "medal.fill").foregroundStyle(.teal)
+            }
+            if report.eyes >= 5 { Label(L.t("护眼达人 · 完成 5 次", "Eye care · 5 breaks"), systemImage: "eye.fill").foregroundStyle(.teal) }
+            Text(L.t("按时率仅统计有站立目标且已结束的时段，允许延后 5 分钟。", "Based on completed sessions with a stand target and a 5-minute grace period.")).font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14).background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+    }
 }

@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.8.0-beta.1 · Unreleased
+
+- 工作节奏、专注预设、休息倒计时、延后与临时暂停 / Focus presets, guided breaks, snoozing and timed pauses.
+- 可选空闲护眼识别、前台应用与日历免打扰、深夜关怀和全局快捷键 / Opt-in idle eye breaks, app and calendar quiet modes, night mode and hotkeys.
+- 灵动岛外观、近七天休息统计与成就 / Island styles, seven-day trends and achievements.
+- 接入 Sparkle 与签名清单生成脚本，自动检查默认关闭 / Sparkle and signed feed tooling, with automatic checks off by default.
+
 ## v0.7.2 · 2026-12-06
 
 - 调整刘海弧线与收起状态，统一展开看板、护眼操作和其他提醒卡片的布局 / Refreshed the notch silhouette and collapsed view, and unified the dashboard, eye-break actions, and other reminder cards.

@@ -53,10 +53,12 @@ struct Config: Codable {
     var standTitle: String = ""
     var standMessage: String = ""
 
+    var rhythm = RhythmSettings()
     init() {}
 
     // 向后兼容：旧字段 gentleMode / quietHoursStart/End 自动迁移，缺失字段用默认值
     enum CodingKeys: String, CodingKey {
+        case rhythm
         case waterReminderMinutes, standReminderMinutes, breakResetMinutes
         case lockResetMinutes, reminderDisplay
         case repeatReminderMinutes, quietPeriods, reminderStyle, islandEnabled, paused
@@ -68,6 +70,7 @@ struct Config: Codable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        rhythm = (try? c.decode(RhythmSettings.self, forKey: .rhythm)) ?? RhythmSettings()
         waterReminderMinutes = try c.decodeIfPresent(Int.self, forKey: .waterReminderMinutes) ?? 45
         standReminderMinutes = try c.decodeIfPresent(Int.self, forKey: .standReminderMinutes) ?? 60
         breakResetMinutes = try c.decodeIfPresent(Int.self, forKey: .breakResetMinutes) ?? 5
@@ -108,6 +111,7 @@ struct Config: Codable {
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(rhythm, forKey: .rhythm)
         try c.encode(waterReminderMinutes, forKey: .waterReminderMinutes)
         try c.encode(standReminderMinutes, forKey: .standReminderMinutes)
         try c.encode(breakResetMinutes, forKey: .breakResetMinutes)
@@ -139,6 +143,7 @@ struct Config: Codable {
 struct Session: Codable {
     var start: TimeInterval
     var end: TimeInterval
+    var targetMinutes: Int? = nil
     var seconds: TimeInterval
 }
 
@@ -147,6 +152,8 @@ struct DayStats: Codable {
     var sessions: [Session] = []
     var waterReminders: Int = 0
     var standReminders: Int = 0
+    var eyes: Int?
+    var focus: Int?
     var breaks: Int = 0
     var longestSessionSeconds: TimeInterval = 0
 }
@@ -162,6 +169,7 @@ struct StatsStore: Codable {
     var sessionExcludedSeconds: TimeInterval?
     var sessionWaterAlert: Date?
     var sessionStandAlert: Date?
+    var deferred: [String: Date]?
     var sessionEyeReminderAt: TimeInterval?
 }
 

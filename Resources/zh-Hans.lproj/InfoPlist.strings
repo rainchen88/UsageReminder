@@ -1,2 +1,3 @@
 "CFBundleDisplayName" = "久坐提醒";
 "CFBundleName" = "久坐提醒";
+"NSCalendarsFullAccessUsageDescription" = "读取日历忙碌时段，用于会议免打扰及会间休息建议。";

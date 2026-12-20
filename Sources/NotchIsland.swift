@@ -31,6 +31,14 @@ class IslandModel: ObservableObject {
     @Published var line2 = ""
     @Published var line3 = ""
 
+    @Published var style = CapsuleStyle.standard
+    @Published var progress = 0.0
+    var silent = false
+    var pendingKind: String?
+    @Published var later: (() -> Void)?
+    @Published var startRest: (() -> Void)?
+    @Published var marked: (() -> Void)?
+    @Published var standEnd: Date?
     @Published var eyeAction: (() -> Void)?
     @Published var eyeCountdownEnd: Date?
     @Published var eyeActionsEnabled = false
@@ -71,9 +79,12 @@ class IslandModel: ObservableObject {
             return NSSize(width: pillWidth + 60, height: notchDepth + reminderHeight)
         }
     }
-    var reminderHeight: CGFloat { reminderLevel == 0 ? 112 : 128 }
+    var reminderHeight: CGFloat {
+        if startRest != nil || later != nil || standEnd != nil { return max(166, eyeCardHeight) }
+        return reminderLevel == 0 ? 122 : 138
+    }
     var isEyeCard: Bool { eyeAction != nil || eyeCountdownEnd != nil }
-    var eyeCardHeight: CGFloat { expandedHeight + 32 }
+    var eyeCardHeight: CGFloat { max(154, expandedHeight + 32) }
     var dashboardHeight: CGFloat { eyeActionsEnabled ? eyeCardHeight : expandedHeight }
     var bottomRadius: CGFloat { mode == .pill ? 13 : 20 }
 }
@@ -85,6 +96,7 @@ class IslandHostingView: NSHostingView<IslandView> {
 }
 
 struct IslandView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var model: IslandModel
 
     var body: some View {
@@ -109,14 +121,24 @@ struct IslandView: View {
     // 胶囊：左耳图标 + 右耳分钟数（中间被物理刘海挡住，正好空着）
     var pillContent: some View {
         HStack(spacing: 0) {
-            Image(systemName: model.pillIcon)
+            if model.style != .digits || model.overdue || model.pillText.isEmpty {
+                Image(systemName: model.pillIcon)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(model.pillTint)
                 .frame(width: 24, height: min(24, model.pillHeight - 4))
                 .background(.white.opacity(0.10), in: Circle())
+                .overlay {
+                    if model.style == .ring {
+                        Circle().trim(from: 0, to: model.progress)
+                            .stroke(model.pillTint, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                    }
+                }
+                .symbolEffect(.pulse, options: .repeating, isActive: model.overdue && !reduceMotion)
                 .accessibilityHidden(true)
+            }
             Spacer(minLength: 0)
-            if !model.pillText.isEmpty {
+            if !model.pillText.isEmpty && (model.style != .minimal || model.overdue) {
                 Text(model.pillText.trimmingCharacters(in: .whitespaces))
                     .font(.system(size: 12, weight: .semibold).monospacedDigit())
                     .foregroundStyle(model.overdue ? Color.red : Color.white)
@@ -189,6 +211,9 @@ struct IslandView: View {
                 .accessibilityHidden(true)
             HStack(spacing: 8) {
                 eyeBreakButton(L.t("现在休息", "Rest now"), primary: true, action: start)
+                if let later = model.later {
+                    eyeBreakButton(L.t("5 分钟后", "In 5 min"), primary: false, action: later)
+                }
                 if let mark = mark {
                     eyeBreakButton(L.t("我刚休息过", "I just rested"), primary: false, action: mark)
                 }
@@ -211,7 +236,7 @@ struct IslandView: View {
                     let seconds = max(0, Int(ceil(end.timeIntervalSince(context.date))))
                     Text(L.t("\(seconds) 秒", "\(seconds) s"))
                         .font(.title2.monospacedDigit())
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.green)
                         .frame(maxWidth: .infinity, minHeight: 30)
                 }
             }
@@ -254,15 +279,27 @@ struct IslandView: View {
             Text(model.line2)
                 .font(.system(size: 12))
                 .foregroundStyle(.white.opacity(0.62))
-                .lineLimit(model.reminderLevel == 0 ? 3 : 4)
+                .lineLimit(model.startRest != nil || model.later != nil ? 3 : 4)
+                .contentShape(Rectangle())
+                .onTapGesture { model.onDismissReminder() }
             Spacer(minLength: 0)
+            if let end = model.standEnd {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let seconds = max(0, Int(ceil(end.timeIntervalSince(context.date))))
+                    Text(String(format: "%d:%02d", seconds / 60, seconds % 60))
+                        .font(.title2.monospacedDigit()).foregroundStyle(.green)
+                        .frame(maxWidth: .infinity, minHeight: 30)
+                }
+            } else if let start = model.startRest {
+                eyeBreakButtons(start: start, mark: model.marked)
+            } else if let later = model.later {
+                eyeBreakButton(L.t("5 分钟后提醒", "Remind in 5 min"), primary: false, action: later)
+            }
         }
         .padding(.horizontal, 30)
         .padding(.vertical, 14)
         .frame(maxWidth: .infinity)
         .frame(height: model.reminderHeight)
-        .contentShape(Rectangle())
-        .onTapGesture { model.onDismissReminder() }
     }
 }
 
@@ -287,10 +324,10 @@ class NotchIslandController {
         if model.mode == .dashboard { reposition(animated: true) }
     }
 
-    func showEyeReminder(onCompleted: (() -> Void)? = nil, onAlreadyRested: (() -> Void)? = nil) {
+    func showEyeReminder(later: (() -> Void)? = nil, onCompleted: (() -> Void)? = nil, onAlreadyRested: (() -> Void)? = nil) {
         showReminder(icon: "eye", title: L.t("该让眼睛休息一下了", "Time for an eye break"),
                      message: L.t("看向约 6 米外，保持 20 秒。", "Look about 20 feet away for 20 seconds."),
-                     eyeAction: { [weak self] in self?.startEyeCountdown(onCompleted: onCompleted) },
+                     kind: later == nil ? nil : "eye", later: later, eyeAction: { [weak self] in self?.startEyeCountdown(onCompleted: onCompleted) },
                      eyeAlreadyRested: onAlreadyRested.map { mark in
                          { [weak self] in
                              self?.dismissReminder()
@@ -310,18 +347,30 @@ class NotchIslandController {
         collapseFromReminder(ack: false)
     }
 
-    private func startEyeCountdown(onCompleted: (() -> Void)?) {
+    private func clearActions() {
+        model.pendingKind = nil
+        model.later = nil
+        model.startRest = nil
+        model.marked = nil
+        model.standEnd = nil
         model.eyeAction = nil
         model.eyeAlreadyRested = nil
+    }
+
+    private func startEyeCountdown(onCompleted: (() -> Void)?) {
+        clearActions()
         model.eyeCountdownEnd = Date().addingTimeInterval(20)
         model.line1 = L.t("看向远处", "Look into the distance")
-        model.line2 = L.t("计时结束时会响一声。", "A sound will play when time is up.")
+        model.line2 = L.t("放松双眼，轻轻眨眼。", "Relax your eyes and blink gently.")
         reminderWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self = self, self.isEyeCountdownRunning else { return }
-            NSSound.beep()
+            if !self.model.silent { NSSound.beep() }
             self.collapseFromReminder(ack: true)
             onCompleted?()
+            if !self.model.silent {
+                self.showCelebration(title: L.t("护眼完成", "Eye break complete"), message: L.t("已休息 20 秒", "20 seconds of rest"))
+            }
         }
         reminderWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: work)
@@ -414,8 +463,7 @@ class NotchIslandController {
     func clearPresentation() {
         collapseWork?.cancel()
         reminderWork?.cancel()
-        model.eyeAction = nil
-        model.eyeAlreadyRested = nil
+        clearActions()
         model.eyeCountdownEnd = nil
         model.onAcknowledge = nil
         model.onIgnored = nil
@@ -623,6 +671,8 @@ class NotchIslandController {
 
     // level 0 = 普通提醒（25 秒自动收起）；level ≥1 = 升级提醒（更大、必须手动点掉）
     func showReminder(icon: String, title: String, message: String, level: Int = 0,
+                      kind: String? = nil, later: (() -> Void)? = nil, startRest: (() -> Void)? = nil,
+                      marked: (() -> Void)? = nil, standEnd: Date? = nil,
                       eyeAction: (() -> Void)? = nil, eyeAlreadyRested: (() -> Void)? = nil,
                       onAcknowledge: @escaping () -> Void, onIgnored: (() -> Void)? = nil) {
         guard !suspended else { return }
@@ -634,6 +684,11 @@ class NotchIslandController {
         model.line1 = title
         model.line2 = message
         model.reminderLevel = level
+        model.pendingKind = kind
+        model.later = later
+        model.startRest = startRest
+        model.marked = marked
+        model.standEnd = standEnd
         model.eyeAction = eyeAction
         model.eyeAlreadyRested = eyeAlreadyRested
         model.eyeCountdownEnd = nil
@@ -643,7 +698,7 @@ class NotchIslandController {
         setMode(.reminder, animated: sameScreen)
         panel?.orderFrontRegardless()
 
-        if level == 0 {
+        if level == 0 && standEnd == nil {
             // 25 秒未确认自动收起（不算确认，触发升级逻辑）
             let work = DispatchWorkItem { [weak self] in self?.collapseFromReminder(ack: false) }
             reminderWork = work
@@ -662,8 +717,7 @@ class NotchIslandController {
         model.line1 = title
         model.line2 = message
         model.reminderLevel = 0
-        model.eyeAction = nil
-        model.eyeAlreadyRested = nil
+        clearActions()
         model.eyeCountdownEnd = nil
         model.onAcknowledge = nil
         model.onIgnored = nil
@@ -676,14 +730,19 @@ class NotchIslandController {
         DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
     }
 
+    func showStandCountdown(until end: Date, cancel: @escaping () -> Void) {
+        showReminder(icon: "figure.stand", title: L.t("站立休息", "Stand break"),
+                     message: L.t("放松肩膀，轻轻向后转肩，走动几步。", "Relax your shoulders, roll them gently back and walk a few steps."),
+                     standEnd: end, onAcknowledge: cancel)
+    }
+
     func dismissReminder() { collapseFromReminder(ack: true) }
 
     private func collapseFromReminder(ack: Bool) {
         guard model.mode == .reminder else { return }
         reminderWork?.cancel()
         if ack { model.onAcknowledge?() } else { model.onIgnored?() }
-        model.eyeAction = nil
-        model.eyeAlreadyRested = nil
+        clearActions()
         model.eyeCountdownEnd = nil
         model.onAcknowledge = nil
         model.onIgnored = nil

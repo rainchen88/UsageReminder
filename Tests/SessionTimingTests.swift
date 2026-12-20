@@ -78,6 +78,54 @@ enum SessionTimingTests {
 
         let legacyStats = try decoder.decode(StatsStore.self, from: Data(#"{"days":{},"ongoingSessionStart":100,"lastActiveAt":200}"#.utf8))
         precondition(legacyStats.lastActiveAt == 200 && legacyStats.sessionBootID == nil)
+        let defaults = Config().rhythm
+        precondition(!defaults.meeting && !defaults.calendar && !defaults.night && !defaults.shortcuts && !defaults.updates)
+        precondition(config.rhythm == defaults)
+        config.rhythm.meeting = true
+        config.rhythm.night = true
+        config.rhythm.style = .ring
+        config.rhythm.apps = " com.example.First , com.example.Other"
+        let copy = try decoder.decode(Config.self, from: JSONEncoder().encode(config))
+        precondition(copy.rhythm == config.rhythm)
+        precondition(copy.rhythm.matches("com.example.first") && !copy.rhythm.matches("com.example"))
+        precondition(!copy.rhythm.matches(nil) && !defaults.matches("us.zoom.xos"))
+        for hour in 0..<24 { precondition(copy.rhythm.gentle(at: hour) == (hour < 7 || hour >= 22)) }
+
+        let t = Date(timeIntervalSince1970: now)
+        let deferred = ["eye": t]
+        precondition(!Rhythm.due("eye", at: t.addingTimeInterval(-1), deferred: deferred, normal: true))
+        precondition(Rhythm.due("eye", at: t, deferred: deferred, normal: false))
+        precondition(!Rhythm.due("stand", at: t, deferred: deferred, normal: false))
+        let prior = DateInterval(start: t.addingTimeInterval(-600), end: t)
+        let next = DateInterval(start: t.addingTimeInterval(120), duration: 600)
+        let overlapping = DateInterval(start: t, duration: 30)
+        precondition(!Rhythm.busy(at: t, intervals: [prior, next]))
+        precondition(Rhythm.gap(at: t, intervals: [prior, next], duration: 120))
+        precondition(!Rhythm.gap(at: t, intervals: [prior, next], duration: 121))
+        precondition(!Rhythm.gap(at: t, intervals: [prior, overlapping, next], duration: 60))
+        precondition(!Rhythm.gap(at: t.addingTimeInterval(60), intervals: [prior, next], duration: 60))
+        var rhythm = Rhythm(pauseUntil: t)
+        precondition(rhythm.paused(t.addingTimeInterval(-1)) && !rhythm.paused(t))
+        rhythm.phase = .rest(t)
+        precondition(rhythm.resting)
+        rhythm.phase = .focus(t)
+        precondition(!rhythm.resting)
+
+        let oldDay = try decoder.decode(DayStats.self, from: Data(#"{"totalActiveSeconds":100,"sessions":[{"start":0,"end":100,"seconds":100}],"waterReminders":0,"standReminders":0,"breaks":1,"longestSessionSeconds":100}"#.utf8))
+        precondition(WeekSummary(days: [oldDay]).timely == nil)
+        var day = DayStats()
+        day.eyes = 5
+        day.focus = 2
+        day.sessions = [
+            Session(start: 0, end: 3900, targetMinutes: 60, seconds: 3900),
+            Session(start: 4000, end: 7600, targetMinutes: 60, seconds: 3600),
+            Session(start: 8000, end: 11901, targetMinutes: 60, seconds: 3901),
+            Session(start: 12000, end: 12500, targetMinutes: 0, seconds: 500)
+        ]
+        let report = WeekSummary(days: [oldDay, day])
+        precondition(report.timely == 66 && report.streak == 2 && report.peak != nil)
+        precondition(report.eyes == 5 && report.focus == 2)
+        print("Rhythm, scheduling, statistics and migration tests passed")
         print("Session timing and configuration tests passed")
     }
 }
