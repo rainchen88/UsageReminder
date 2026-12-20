@@ -1,4 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
-  <channel><title>UsageReminder</title></channel>
+  <channel>
+    <title>UsageReminder</title>
+    <item>
+      <title>UsageReminder 0.9.0</title>
+      <sparkle:version>19</sparkle:version>
+      <sparkle:shortVersionString>0.9.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/rainchen88/UsageReminder/releases/download/v0.9.0/UsageReminder-0.9.0.dmg"
+        length="4905737" type="application/octet-stream" sparkle:edSignature="7qNd0G7tBORLNJYCTtKigAuNQy6wjO/4pf9qL8A11ODNOCmZnQiJvsb3kFxiIAzpZh7GSi1PPPCrj/AbnYPqAA=="/>
+    </item>
+  </channel>
 </rss>
