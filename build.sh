@@ -29,7 +29,7 @@ iconutil -c icns Assets/AppIcon.iconset -o Assets/AppIcon.icns
 
 echo "编译 arm64..."
 echo '["AppIntent","AppShortcutsProvider","AppEntity","AppEnum"]' > "$STAGE/protocols"
-swiftc "${FLAGS[@]}" -O -swift-version 5 -module-name UsageReminder -whole-module-optimization -emit-const-values-path "$STAGE/actions.swiftconstvalues" -Xfrontend -const-gather-protocols-list -Xfrontend "$STAGE/protocols" -target arm64-apple-macos14.0 Sources/*.swift \
+swiftc "${FLAGS[@]}" -O -swift-version 5 -module-name UsageReminder -whole-module-optimization -emit-const-values-path "$STAGE/actions.swiftconstvalues" -Xfrontend -const-gather-protocols-file -Xfrontend "$STAGE/protocols" -target arm64-apple-macos14.0 Sources/*.swift \
   -o "$STAGE/UsageReminder-arm64" -framework Cocoa -framework IOKit
 
 echo "编译 x86_64..."
