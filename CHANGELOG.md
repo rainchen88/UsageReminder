@@ -1,6 +1,26 @@
 # Changelog
 
-## v0.8.0-beta.1 · Unreleased
+## v0.9.0-beta.4 · 2026-12-20
+
+- 站立超时提醒仅闪动一次，保留红色警示和超时分钟数，避免胶囊持续重绘。 / Pulse once when a stand break becomes overdue and retain the red warning and minutes without continuous rendering.
+- 新增可选 CPU 回归测试 / Run the optional idle CPU check with `CHECK_ISLAND_CPU=1 bash Tests/ui.sh`.
+
+### Beta 3
+
+- 外观页直接调整常驻胶囊所在屏幕的独立配置。宽度滑杆和预览使用同一刘海安全范围，窄胶囊自动收紧边距。 / Edit the resident display’s saved style directly. The slider and preview share the capsule’s camera-aware minimum width, with adaptive padding.
+
+### Beta 2
+
+- 控制台改用原生分栏、侧边栏搜索和统一工具栏。首页的月亮按钮打开下班总结。 / Use native split navigation, sidebar search and a unified toolbar. The moon button on Today opens the daily recap.
+- 首页突出使用时长和三色进度，提醒倒计时右对齐。偏好设置改为系统分组表单。 / Refine the Today dashboard, align upcoming times and group preferences using native forms.
+
+### Beta 1
+
+- 新首页、三色目标环、时间轴、年度热力图、深浅色与灵动岛主题 / Today dashboard, goals, timeline, heatmap, light and dark appearances and island themes.
+- 新增饮水、自由专注、应用场景、合并提醒、下班总结与手动报告导出 / Hydration, free focus, app scenes, grouped reminders, daily recap and PNG reports.
+- 快捷指令、备份恢复、资源监控及需要签名授权的桌面小组件和同步 / App Intents, backups, resource metrics and provisioned WidgetKit and iCloud targets.
+
+### 0.8.0 Beta 1
 
 - 工作节奏、专注预设、休息倒计时、延后与临时暂停 / Focus presets, guided breaks, snoozing and timed pauses.
 - 可选空闲护眼识别、前台应用与日历免打扰、深夜关怀和全局快捷键 / Opt-in idle eye breaks, app and calendar quiet modes, night mode and hotkeys.

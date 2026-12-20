@@ -19,19 +19,21 @@ FLAGS=(-F "$FRAMEWORKS" -framework Sparkle -Xlinker -rpath -Xlinker @executable_
 APP="$STAGE/久坐提醒.app/Contents"
 echo "生成图标..."
 mkdir -p Assets/AppIcon.iconset
+swift scripts/Icon.swift "$STAGE/Icon.png"
 for spec in "16:16" "32:16x16@2x" "32:32" "64:32x32@2x" "128:128" "256:128x128@2x" "256:256" "512:256x256@2x" "512:512"; do
   size="${spec%%:*}"; name="${spec##*:}"
-  sips -z "$size" "$size" Assets/AppIcon-trimmed.png --out "Assets/AppIcon.iconset/icon_${name}.png" >/dev/null
+  sips -z "$size" "$size" "$STAGE/Icon.png" --out "Assets/AppIcon.iconset/icon_${name}.png" >/dev/null
 done
-cp Assets/AppIcon-trimmed.png Assets/AppIcon.iconset/icon_512x512@2x.png
+cp "$STAGE/Icon.png" Assets/AppIcon.iconset/icon_512x512@2x.png
 iconutil -c icns Assets/AppIcon.iconset -o Assets/AppIcon.icns
 
 echo "编译 arm64..."
-swiftc "${FLAGS[@]}" -O -swift-version 5 -target arm64-apple-macos14.0 Sources/*.swift \
+echo '["AppIntent","AppShortcutsProvider","AppEntity","AppEnum"]' > "$STAGE/protocols"
+swiftc "${FLAGS[@]}" -O -swift-version 5 -module-name UsageReminder -whole-module-optimization -emit-const-values-path "$STAGE/actions.swiftconstvalues" -Xfrontend -const-gather-protocols-list -Xfrontend "$STAGE/protocols" -target arm64-apple-macos14.0 Sources/*.swift \
   -o "$STAGE/UsageReminder-arm64" -framework Cocoa -framework IOKit
 
 echo "编译 x86_64..."
-swiftc "${FLAGS[@]}" -O -swift-version 5 -target x86_64-apple-macos14.0 Sources/*.swift \
+swiftc "${FLAGS[@]}" -O -swift-version 5 -module-name UsageReminder -target x86_64-apple-macos14.0 Sources/*.swift \
   -o "$STAGE/UsageReminder-x86_64" -framework Cocoa -framework IOKit
 
 echo "合并通用二进制并打包..."
@@ -47,9 +49,16 @@ cp Assets/AppIcon.icns "$APP/Resources/AppIcon.icns"
 ditto Resources/en.lproj "$APP/Resources/en.lproj"
 ditto Resources/zh-Hans.lproj "$APP/Resources/zh-Hans.lproj"
 
-echo "临时签名（ad-hoc）..."
+python3 scripts/ambience.py "$APP/Resources"
+source scripts/intents.sh
+source scripts/widgets.sh
+echo "签名..."
 xattr -cr "$STAGE/久坐提醒.app"
-codesign --force --deep --sign - "$STAGE/久坐提醒.app"
+if [[ -n "${REMINDER_IDENTITY:-}" ]]; then
+  codesign --force --options runtime --sign "$REMINDER_IDENTITY" --entitlements "$REMINDER_ENTITLEMENTS" "$STAGE/久坐提醒.app"
+else
+  codesign --force --deep --sign - "$STAGE/久坐提醒.app"
+fi
 codesign --verify --strict --deep "$STAGE/久坐提醒.app"
 
 echo "打包 DMG（拖动安装盘）..."

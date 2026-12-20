@@ -125,6 +125,45 @@ enum SessionTimingTests {
         let report = WeekSummary(days: [oldDay, day])
         precondition(report.timely == 66 && report.streak == 2 && report.peak != nil)
         precondition(report.eyes == 5 && report.focus == 2)
+        var health = Wellness()
+        precondition(!health.hover && !health.cloud && !health.smartTiming && !health.combined)
+        precondition(health.goals.progress(day) == nil)
+        health.goals = Goals(moves: 4,eyes: 10,water: 1000)
+        day.breaks = 2
+        day.drinks = [Drink(at:t,ml:500)]
+        precondition(health.goals.progress(day) == 0.5)
+        day.correct(0)
+        precondition(day.breaks == 1 && WeekSummary(days:[day]).sessions.count == 2)
+        day.correct(0)
+        precondition(day.breaks == 2)
+        health.adaptive = true
+        precondition(health.waterMinutes(45,day:day,remainingMinutes:60) == 30)
+        precondition(health.waterMinutes(0,day:day,remainingMinutes:30) == 0)
+        day.drinks?.append(Drink(at:t,ml:500))
+        precondition(health.waterMinutes(45,day:day,remainingMinutes:60) == 0)
+        var gate = TimingGate()
+        precondition(!gate.allow(now:t,due:true,idle:0))
+        precondition(gate.allow(now:t.addingTimeInterval(45),due:true,idle:0))
+        gate.returned = t
+        precondition(!gate.allow(now:t.addingTimeInterval(5),due:true,idle:5))
+        precondition(gate.allow(now:t.addingTimeInterval(31),due:true,idle:5))
+        config.wellness = health
+        let backup = Backup(config:config,days:["2026-12-20":day])
+        let decoded = try decoder.decode(Backup.self,from:JSONEncoder().encode(backup))
+        precondition(decoded.valid && decoded.config.wellness == health)
+        precondition(decoded.days["2026-12-20"]?.ml == 1000)
+        for rawWidth in stride(from: 240, through: 560, by: 5) {
+            for padding in [8.0, 20, 100] {
+                let width = Double(rawWidth)
+                let layout = CapsuleLayout(cutout:220, requestedWidth:width, requestedPadding:padding)
+                precondition(layout.width == max(300,width))
+                precondition(layout.labelWidth >= 30 && layout.padding >= 8)
+                precondition(layout.labelWidth + layout.padding + 2 <= (layout.width - 220) / 2)
+                precondition(CapsuleLayout(cutout:0,requestedWidth:width,requestedPadding:padding).width == width)
+            }
+        }
+        print("Capsule width and camera clearance passed")
+        print("Goals, activity corrections, timing gates and backup round trip passed")
         print("Rhythm, scheduling, statistics and migration tests passed")
         print("Session timing and configuration tests passed")
     }
