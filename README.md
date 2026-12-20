@@ -3,7 +3,7 @@
 ![Platform](https://img.shields.io/badge/platform-macOS%2014%2B-blue)
 ![Swift](https://img.shields.io/badge/swift-6-orange)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Release](https://img.shields.io/badge/release-v0.7.2-brightgreen)
+![Release](https://img.shields.io/badge/release-v0.9.0-brightgreen)
 
 **[中文文档](README.zh-CN.md)**
 
@@ -15,13 +15,13 @@ A lightweight macOS app that tracks keyboard and mouse activity, shows how long 
 
 Core tracking works offline without an account or extra permissions. Settings and stats stay local. Calendar and automatic update checks are opt-in.
 
-## Today · 0.9.0 Beta 4
+## Today · 0.9.0
 
-Download the [prerelease](https://github.com/rainchen88/UsageReminder/releases/tag/v0.9.0-beta.4) manually. Adjust capsule width per display. Overdue stand reminders pulse once, then keep the red warning and elapsed minutes visible.
+Download [v0.9.0](https://github.com/rainchen88/UsageReminder/releases/tag/v0.9.0) manually. Adjust capsule width per display. Overdue stand reminders pulse once, then keep the red warning and elapsed minutes visible.
 
 Track movement, eye breaks and hydration. Log a cup or start focus from Today. Hover previews, grouped reminders and app scenes are optional. Export a summary without task names from Stats. Screenshots use sample data.
 
-[Usage and build variants](docs/Wellness.md) · The ad-hoc beta excludes iCloud and desktop widgets. Provisioned builds can sync goals, intervals and daily totals on request. Task names stay local.
+[Usage and build variants](docs/Wellness.md) · The ad-hoc release excludes iCloud and desktop widgets. Provisioned builds can sync goals, intervals and daily totals on request. Task names stay local.
 
 <p><img src="docs/images/today-light.png" width="49%" alt="Today · Light"> <img src="docs/images/today-dark.png" width="49%" alt="Today · Dark"></p>
 
@@ -54,7 +54,7 @@ Right-click to take a standing break, pause for 15, 30 or 60 minutes, or resume.
 - Silence selected foreground apps and optionally hide the island during meetings or fullscreen quiet mode. This does not detect calls or screen sharing directly. Calendar integration requests full event access to use busy intervals locally for quiet mode and break suggestions. Event contents are never saved or changed.
 - Enable quiet reminders from 10 pm to 7 am. Choose standard, minimal, ring or digits. Optional global shortcuts use Control–Option–Command with B for a break, P to pause/resume or S for stats.
 - See seven-day eye and focus counts, on-time streaks and frequently missed hours. The score is the percentage of completed sessions within five minutes of the standing target at completion. Legacy sessions without a target are excluded.
-- Manual or automatic Sparkle checks contact GitHub for the feed and signed downloads. The updater never sends usage data or calendar contents. The beta feed is pending publication.
+- Manual or automatic Sparkle checks contact GitHub for the feed and signed downloads. The updater never sends usage data or calendar contents.
 
 ## 20-20-20 eye breaks
 

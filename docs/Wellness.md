@@ -1,4 +1,4 @@
-# UsageReminder 0.9.0 Beta 4
+# UsageReminder 0.9.0
 
 ## 使用与隐私
 
