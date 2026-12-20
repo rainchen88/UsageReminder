@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.9.0 · 2026-12-20
+
+- 正式版整合下方 0.8 和 0.9 测试版本中的今日概览、健康目标、工作节奏与胶囊性能优化。保留现有配置，自动检查更新默认关闭。
+- This stable release includes the Today dashboard, goals, work rhythms and capsule improvements detailed below. Existing preferences are preserved. Automatic update checks remain opt-in.
+- GitHub 安装包未经 Apple 公证，未启用 iCloud 和桌面小组件。 / The GitHub build is not notarized and excludes iCloud and desktop widgets.
+
 ## v0.9.0-beta.4 · 2026-12-20
 
 - 站立超时提醒仅闪动一次，保留红色警示和超时分钟数，避免胶囊持续重绘。 / Pulse once when a stand break becomes overdue and retain the red warning and minutes without continuous rendering.
