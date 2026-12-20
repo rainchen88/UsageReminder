@@ -15,14 +15,24 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.7.2</string>
+	<string>0.8.0-beta.1</string>
 	<key>CFBundleVersion</key>
-	<string>13</string>
+	<string>14</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>LSUIElement</key>
 	<true/>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>Use busy time ranges to silence reminders and suggest breaks between meetings.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+    <key>SUFeedURL</key>
+    <string>https://raw.githubusercontent.com/rainchen88/UsageReminder/main/appcast.xml</string>
+    <key>SUPublicEDKey</key>
+    <string>eHFBivCfd3EK3z+eLDJfCYHhAe7ndm1nqO//NfzYRpU=</string>
+    <key>SUEnableAutomaticChecks</key>
+    <false/>
+    <key>SUSendProfileInfo</key>
+    <false/>
 </dict>
 </plist>

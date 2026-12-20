@@ -11,3 +11,4 @@ data/
 
 # 系统垃圾
 .DS_Store
+.build/

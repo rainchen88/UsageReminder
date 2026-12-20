@@ -25,9 +25,9 @@ final class StrongReminderController {
     private var panel: NSPanel?
     var isShowing: Bool { panel?.isVisible == true }
 
-    func show(title: String, message: String, display: ReminderDisplay, onDisable: (() -> Void)?) {
+    func show(title: String, message: String, display: ReminderDisplay, onDisable: (() -> Void)?, later: (() -> Void)?, rest: (() -> Void)?) {
         guard panel == nil, let screen = display.screen() else { return }
-        let size = NSSize(width: 400, height: 210)
+        let size = NSSize(width: 520, height: 210)
         let frame = NSRect(x: screen.visibleFrame.midX - size.width / 2,
                            y: screen.visibleFrame.midY - size.height / 2,
                            width: size.width, height: size.height)
@@ -44,6 +44,8 @@ final class StrongReminderController {
                     }
                 }
                 Spacer()
+                if let later { Button(L.t("5 分钟后", "In 5 min"), action: later) }
+                if let rest { Button(L.t("现在休息", "Rest now"), action: rest) }
                 Button(L.t("知道了", "Got it")) { [weak self] in self?.close() }
                     .keyboardShortcut(.defaultAction)
             }

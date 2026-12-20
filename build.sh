@@ -1,11 +1,22 @@
 #!/bin/bash
 # 久坐提醒 · 构建脚本（通用二进制：Apple Silicon + Intel）
 # 用法：cd 到本目录后执行 ./build.sh
-set -e
+set -euo pipefail
 cd "$(dirname "$0")"
 
-APP="久坐提醒.app/Contents"
-rm -rf "久坐提醒.app"
+STAGE=$(mktemp -d)
+trap 'rm -rf "$STAGE"' EXIT
+SPARKLE="$PWD/.build/sparkle-2.11.0"
+FRAMEWORKS="$SPARKLE/Sparkle.xcframework/macos-arm64_x86_64"
+if [[ ! -d "$FRAMEWORKS/Sparkle.framework" ]]; then
+  mkdir -p .build
+  curl -fLsS --retry 2 https://github.com/sparkle-project/Sparkle/releases/download/2.11.0/Sparkle-for-Swift-Package-Manager.zip -o .build/sparkle.zip
+  echo "f5328479d1cc4474e22ee872b4bba05f1db736490aedf9edfa50cf07f98a6c15  .build/sparkle.zip" | shasum -a 256 -c -
+  ditto -xk .build/sparkle.zip "$SPARKLE"
+fi
+FLAGS=(-F "$FRAMEWORKS" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks)
+
+APP="$STAGE/久坐提醒.app/Contents"
 echo "生成图标..."
 mkdir -p Assets/AppIcon.iconset
 for spec in "16:16" "32:16x16@2x" "32:32" "64:32x32@2x" "128:128" "256:128x128@2x" "256:256" "512:256x256@2x" "512:512"; do
@@ -16,17 +27,20 @@ cp Assets/AppIcon-trimmed.png Assets/AppIcon.iconset/icon_512x512@2x.png
 iconutil -c icns Assets/AppIcon.iconset -o Assets/AppIcon.icns
 
 echo "编译 arm64..."
-swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/*.swift \
-  -o /tmp/UsageReminder-arm64 -framework Cocoa -framework IOKit
+swiftc "${FLAGS[@]}" -O -swift-version 5 -target arm64-apple-macos14.0 Sources/*.swift \
+  -o "$STAGE/UsageReminder-arm64" -framework Cocoa -framework IOKit
 
 echo "编译 x86_64..."
-swiftc -O -swift-version 5 -target x86_64-apple-macos14.0 Sources/*.swift \
-  -o /tmp/UsageReminder-x86_64 -framework Cocoa -framework IOKit
+swiftc "${FLAGS[@]}" -O -swift-version 5 -target x86_64-apple-macos14.0 Sources/*.swift \
+  -o "$STAGE/UsageReminder-x86_64" -framework Cocoa -framework IOKit
 
 echo "合并通用二进制并打包..."
 mkdir -p "$APP/MacOS" "$APP/Resources"
-lipo -create /tmp/UsageReminder-arm64 /tmp/UsageReminder-x86_64 \
+lipo -create "$STAGE/UsageReminder-arm64" "$STAGE/UsageReminder-x86_64" \
   -output "$APP/MacOS/UsageReminder"
+mkdir -p "$APP/Frameworks"
+ditto "$FRAMEWORKS/Sparkle.framework" "$APP/Frameworks/Sparkle.framework"
+cp "$SPARKLE/LICENSE" "$APP/Resources/Sparkle-LICENSE"
 cp Info.plist "$APP/Info.plist"
 cp Assets/AppIcon.icns "$APP/Resources/AppIcon.icns"
 # 应用名多语言（英文系统显示 UsageReminder）
@@ -34,21 +48,23 @@ ditto Resources/en.lproj "$APP/Resources/en.lproj"
 ditto Resources/zh-Hans.lproj "$APP/Resources/zh-Hans.lproj"
 
 echo "临时签名（ad-hoc）..."
-# 经无属性中转目录签名，规避 provenance/FinderInfo 残留导致的 detritus 报错
-rm -rf /tmp/ur-sign.app
-ditto --norsrc --noextattr "久坐提醒.app" /tmp/ur-sign.app
-codesign --force --deep --sign - /tmp/ur-sign.app
-rm -rf "久坐提醒.app" && mv /tmp/ur-sign.app "久坐提醒.app"
+xattr -cr "$STAGE/久坐提醒.app"
+codesign --force --deep --sign - "$STAGE/久坐提醒.app"
+codesign --verify --strict --deep "$STAGE/久坐提醒.app"
 
 echo "打包 DMG（拖动安装盘）..."
 VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" Info.plist)
 DMG="久坐提醒-$VERSION.dmg"
-rm -rf /tmp/ur-dmg "$DMG"
-mkdir -p /tmp/ur-dmg
-ditto --norsrc --noextattr "久坐提醒.app" "/tmp/ur-dmg/久坐提醒.app"
-ln -s /Applications /tmp/ur-dmg/Applications
-hdiutil create -volname "久坐提醒" -srcfolder /tmp/ur-dmg -ov -format UDZO "$DMG" >/dev/null
-rm -rf /tmp/ur-dmg
+mkdir "$STAGE/dmg"
+mv "$STAGE/久坐提醒.app" "$STAGE/dmg/久坐提醒.app"
+xattr -cr "$STAGE/dmg/久坐提醒.app"
+codesign --verify --strict --deep "$STAGE/dmg/久坐提醒.app"
+ln -s /Applications "$STAGE/dmg/Applications"
+hdiutil create -volname "久坐提醒" -srcfolder "$STAGE/dmg" -ov -format UDZO "$DMG" >/dev/null
 
-echo "完成：久坐提醒.app + $DMG（数据在 ~/Library/Application Support/UsageReminder/）"
-file "$APP/MacOS/UsageReminder"
+rm -rf "久坐提醒.app"
+mv "$STAGE/dmg/久坐提醒.app" "久坐提醒.app"
+xattr -cr "久坐提醒.app"
+codesign --verify --strict --deep "久坐提醒.app"
+file "久坐提醒.app/Contents/MacOS/UsageReminder"
+echo "Built $DMG"
